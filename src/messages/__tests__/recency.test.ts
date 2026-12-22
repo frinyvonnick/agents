@@ -278,6 +278,42 @@ describe('splitAtRecencyBoundary', () => {
       expect((result.tail[1] as ToolMessage).tool_call_id).toBe('call_3');
     });
 
+    it('compacts older closed tool units from a long last turn after earlier turns', () => {
+      const messages: BaseMessage[] = [
+        new HumanMessage('earlier question'),
+        new AIMessage('earlier answer'),
+        new HumanMessage('inspect the repo'),
+      ];
+      for (let index = 0; index < 4; index++) {
+        const id = `call_${index}`;
+        messages.push(
+          new AIMessage({
+            content: '',
+            tool_calls: [{ id, name: 'search', args: { query: index } }],
+          }),
+          new ToolMessage({
+            content: `result ${index}`,
+            tool_call_id: id,
+            name: 'search',
+          })
+        );
+      }
+      messages.push(new AIMessage('preparing the change'));
+
+      const result = splitAtRecencyBoundary(messages, {
+        turns: 2,
+        tokens: 300,
+        tokenCounter: () => 100,
+        intraTurnTokens: 300,
+      });
+
+      expect(result.head).toEqual(messages.slice(0, 9));
+      expect(result.tail).toEqual(messages.slice(9));
+      expect(result.tailStartIndex).toBe(9);
+      expect(result.usedIntraTurnFallback).toBe(true);
+      expect((result.tail[0] as AIMessage).tool_calls?.[0]?.id).toBe('call_3');
+    });
+
     it('does not split parallel tool calls from their results', () => {
       const messages = [
         new HumanMessage('compare both'),

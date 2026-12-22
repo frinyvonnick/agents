@@ -54,7 +54,8 @@ export interface RecencyWindowOptions {
    * Minimum token budget to retain when the turn window would otherwise make
    * the whole history indivisible. When set with `tokenCounter`, older closed
    * tool-call/result units may be summarized from within the earliest retained
-   * turn. A lone user payload and open tool units remain indivisible.
+   * turn, or from within the last turn when it alone is retained and exceeds
+   * this budget. A lone user payload and open tool units remain indivisible.
    */
   intraTurnTokens?: number;
 }
@@ -380,30 +381,56 @@ export function splitAtRecencyBoundary(
     tailTurnCount += 1;
   }
 
-  if (tailStartIndex === turnStarts[0]) {
-    const intraTurnTokens = options.intraTurnTokens;
-    if (
-      intraTurnTokens != null &&
-      Number.isFinite(intraTurnTokens) &&
-      intraTurnTokens > 0 &&
-      tokenCounter != null
-    ) {
-      const intraTurnBoundary = findIntraTurnBoundary(
-        messages,
-        countMessageAt,
-        intraTurnTokens,
-        turnStarts[1] ?? messages.length,
-        options.provider
-      );
-      if (intraTurnBoundary != null) {
-        return {
-          head: messages.slice(0, intraTurnBoundary),
-          tail: messages.slice(intraTurnBoundary),
-          tailTurnCount,
-          tailStartIndex: intraTurnBoundary,
-          usedIntraTurnFallback: true,
-        };
-      }
+  const intraTurnTokens = options.intraTurnTokens;
+  const canSplitTurn =
+    intraTurnTokens != null &&
+    Number.isFinite(intraTurnTokens) &&
+    intraTurnTokens > 0 &&
+    tokenCounter != null;
+  if (canSplitTurn && tailStartIndex === turnStarts[0]) {
+    const intraTurnBoundary = findIntraTurnBoundary(
+      messages,
+      countMessageAt,
+      intraTurnTokens,
+      turnStarts[1] ?? messages.length,
+      options.provider
+    );
+    if (intraTurnBoundary != null) {
+      return {
+        head: messages.slice(0, intraTurnBoundary),
+        tail: messages.slice(intraTurnBoundary),
+        tailTurnCount,
+        tailStartIndex: intraTurnBoundary,
+        usedIntraTurnFallback: true,
+      };
+    }
+  }
+
+  /** The tail kept only the last turn, and that turn alone exceeds the
+   *  budget (a long agent tool loop): cut inside it too, as for a first turn,
+   *  so a summary frees most of it. */
+  if (
+    canSplitTurn &&
+    tailStartIndex === lastTurnStart &&
+    lastTurnStart > (turnStarts[0] as number)
+  ) {
+    const lastTurn = messages.slice(lastTurnStart);
+    const lastTurnBoundary = findIntraTurnBoundary(
+      lastTurn,
+      (index) => countMessageAt(lastTurnStart + index),
+      intraTurnTokens,
+      lastTurn.length,
+      options.provider
+    );
+    if (lastTurnBoundary != null) {
+      const boundary = lastTurnStart + lastTurnBoundary;
+      return {
+        head: messages.slice(0, boundary),
+        tail: messages.slice(boundary),
+        tailTurnCount,
+        tailStartIndex: boundary,
+        usedIntraTurnFallback: true,
+      };
     }
   }
 
