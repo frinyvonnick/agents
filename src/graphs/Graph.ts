@@ -65,6 +65,7 @@ import {
   formatContentStrings,
   cloneMessage,
   CALIBRATION_RATIO_MAX,
+  DEFAULT_PRUNE_FLOOR_RATIO,
   createPruneMessages,
   projectToolMessagesForProvider,
   syncBudgetDerivedFields,
@@ -3769,6 +3770,17 @@ export class StandardGraph extends Graph<t.BaseGraphState, t.GraphNode> {
           calibrationRatio: agentContext.calibrationRatio,
           fadingTier: agentContext.fadingTier,
           formattingReserveTokens: agentContext.formattingReserveTokens,
+          /** A summarizing agent holds its prune cut until the next summary,
+           *  across pruner rebuilds, so a prefix cache stays valid. */
+          pruneFloorRatio:
+            agentContext.summarizationEnabled === true
+              ? (agentContext.summarizationConfig?.pruneFloorRatio ??
+                DEFAULT_PRUNE_FLOOR_RATIO)
+              : undefined,
+          heldCutIndex:
+            agentContext.heldCut?.summaryVersion === agentContext.summaryVersion
+              ? agentContext.heldCut.index
+              : undefined,
           getInstructionTokens: () => agentContext.instructionTokens,
           log: (level, message, data) => {
             emitAgentLog(config, level, 'prune', message, data, {
@@ -3791,6 +3803,7 @@ export class StandardGraph extends Graph<t.BaseGraphState, t.GraphNode> {
           resolvedInstructionOverhead,
           contextBudget,
           effectiveInstructionTokens,
+          heldCutIndex,
         } = agentContext.pruneMessages({
           messages: providerMessages,
           toolFiles: resolveServingToolFiles({
@@ -3818,6 +3831,10 @@ export class StandardGraph extends Graph<t.BaseGraphState, t.GraphNode> {
           agentContext.calibrationRatio = calibrationRatio;
         }
         agentContext.fadingTier = fadingTier;
+        agentContext.heldCut = {
+          index: heldCutIndex ?? 0,
+          summaryVersion: agentContext.summaryVersion,
+        };
         if (resolvedInstructionOverhead != null) {
           agentContext.resolvedInstructionOverhead =
             resolvedInstructionOverhead;

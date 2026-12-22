@@ -522,6 +522,8 @@ export class AgentContext {
   calibrationRatio: number = 1;
   /** Latched context-fading tier from the pruner — persisted across runs via contextMeta. */
   fadingTier?: t.FadingTier;
+  /** The prune's first kept message and the summary it belongs to; a rebuilt pruner keeps it. */
+  heldCut?: { index: number; summaryVersion: number };
   /** Provider-observed instruction overhead from the pruner's best-variance turn. */
   resolvedInstructionOverhead?: number;
   private _pendingOriginalToolContent?: Map<number, string>;

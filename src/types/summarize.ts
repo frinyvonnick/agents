@@ -103,6 +103,12 @@ export type SummarizationConfig = {
   /** Fraction of the token budget reserved as headroom (0–1). Defaults to 0.05. */
   reserveRatio?: number;
   /**
+   * Share of the pruning budget a prune cuts down to, then holds until the
+   * budget is reached again (0–1, exclusive). Defaults to 0.6; `1` keeps
+   * pruning to the full budget at every call.
+   */
+  pruneFloorRatio?: number;
+  /**
    * Recent-message preservation policy.  When unset, defaults to
    * `{ turns: 2 }` so the last two user-led turns are kept verbatim
    * while older content is summarized.  Setting `{ turns: 0 }` reverts

@@ -88,6 +88,9 @@ function prependItems<T>(target: T[], prefix: readonly T[]): void {
 /** Default fraction of the token budget reserved as headroom (5 %). */
 export const DEFAULT_RESERVE_RATIO = 0.05;
 
+/** Default share of the pruning budget a summarizing agent's prune cuts down to, then holds. */
+export const DEFAULT_PRUNE_FLOOR_RATIO = 0.6;
+
 /** Provider framing reserved for the assistant reply label. */
 export const REPLY_PRIMER_TOKENS = 3;
 
@@ -189,6 +192,16 @@ export type PruneMessagesFactoryParams = {
    * tokens still include it, so the pre-invoke measurement can spend it.
    */
   formattingReserveTokens?: number;
+  /**
+   * Share of the pruning budget a prune cuts down to (0–1). When set, the
+   * pruner keeps that cut (the same first message) on later calls until the
+   * history reaches the budget again, so a prefix-cached provider re-reads
+   * the conversation once per level instead of at every step. Unset, the
+   * cut is recomputed at every call. Ignored with thinking enabled.
+   */
+  pruneFloorRatio?: number;
+  /** First kept message index from a previous pruner of the same history (see `heldCutIndex` in the result). */
+  heldCutIndex?: number;
   /** Optional diagnostic log callback wired by the graph for observability. */
   log?: (
     level: 'debug' | 'info' | 'warn' | 'error',
@@ -2554,7 +2567,9 @@ export function createPruneMessages(factoryParams: PruneMessagesFactoryParams) {
     factoryParams.provider === Providers.OPENAI || providerFamily === 'openai';
   const indexTokenCountMap = { ...factoryParams.indexTokenCountMap };
   let lastTurnStartIndex = factoryParams.startIndex;
-  let lastCutOffIndex = 0;
+  const pruneFloorRatio = resolvePruneFloorRatio(factoryParams);
+  let lastCutOffIndex =
+    pruneFloorRatio != null ? (factoryParams.heldCutIndex ?? 0) : 0;
   let totalTokens = 0;
   for (const key in indexTokenCountMap) {
     totalTokens += indexTokenCountMap[key] ?? 0;
@@ -2631,6 +2646,8 @@ export function createPruneMessages(factoryParams: PruneMessagesFactoryParams) {
     contextBudget?: number;
     /** Calibrated instruction overhead actually applied this call */
     effectiveInstructionTokens?: number;
+    /** First kept message index; seeds a rebuilt pruner's `heldCutIndex`. */
+    heldCutIndex?: number;
   } {
     const suppliedCanonicalMessages = params.canonicalMessages;
     const derivesCanonicalHistory = suppliedCanonicalMessages == null;
@@ -3277,10 +3294,84 @@ export function createPruneMessages(factoryParams: PruneMessagesFactoryParams) {
       };
     }
 
+    const systemFirst = params.messages[0]?.getType() === 'system';
+    if (
+      pruneFloorRatio != null &&
+      lastCutOffIndex > (systemFirst ? 1 : 0) &&
+      lastCutOffIndex < params.messages.length
+    ) {
+      let heldTokens = systemFirst ? (indexTokenCountMap[0] ?? 0) : 0;
+      for (let i = lastCutOffIndex; i < params.messages.length; i++) {
+        heldTokens += indexTokenCountMap[i] ?? 0;
+      }
+      const heldTotal =
+        Math.round(heldTokens * calibrationRatio) +
+        calibratedReplyPrimerTokens +
+        (systemFirst ? 0 : currentInstructionTokens) +
+        formattingReserve;
+      if (heldTotal <= pruningBudget) {
+        const held = repairOrphanedToolMessages({
+          context: systemFirst
+            ? [params.messages[0], ...params.messages.slice(lastCutOffIndex)]
+            : params.messages.slice(lastCutOffIndex),
+          allMessages: params.messages,
+          tokenCounter: factoryParams.tokenCounter,
+          indexTokenCountMap,
+        });
+        const heldRefine = params.messages.slice(
+          systemFirst ? 1 : 0,
+          lastCutOffIndex
+        );
+        if (held.droppedMessages.length > 0) {
+          appendItems(heldRefine, held.droppedMessages);
+        }
+        factoryParams.log?.('debug', 'Pruning held at the previous cut', {
+          cutIndex: lastCutOffIndex,
+          contextTokens: heldTotal,
+          pruningBudget,
+        });
+        return {
+          context: held.context,
+          indexTokenCountMap,
+          messagesToRefine: heldRefine,
+          prePruneContextTokens: calibratedTotalTokens,
+          remainingContextTokens: Math.max(0, pruningBudget - heldTotal),
+          contextPressure,
+          originalToolContent:
+            originalToolContent.size > 0 ? originalToolContent : undefined,
+          newOriginalToolContent,
+          calibrationRatio,
+          fadingTier,
+          resolvedInstructionOverhead: bestInstructionOverhead,
+          contextBudget: pruningBudget,
+          effectiveInstructionTokens: currentInstructionTokens,
+          heldCutIndex: lastCutOffIndex,
+        };
+      }
+    }
+
+    const cutBudget = resolveCutBudget({
+      pruneFloorRatio,
+      pruningBudget,
+      minimumTokens:
+        currentInstructionTokens +
+        calibratedReplyPrimerTokens +
+        formattingReserve +
+        Math.round(
+          ((indexTokenCountMap[params.messages.length - 1] ?? 0) +
+            (indexTokenCountMap[params.messages.length - 2] ?? 0)) *
+            calibrationRatio
+        ),
+    });
+    if (cutBudget < pruningBudget) {
+      factoryParams.log?.('info', 'Pruning down to the floor', {
+        floorBudget: cutBudget,
+        pruningBudget,
+        calibratedTotalTokens,
+      });
+    }
     const rawSpaceBudget =
-      calibrationRatio > 0
-        ? Math.round(pruningBudget / calibrationRatio)
-        : pruningBudget;
+      calibrationRatio > 0 ? Math.round(cutBudget / calibrationRatio) : cutBudget;
 
     const rawSpaceInstructionTokens =
       calibrationRatio > 0
@@ -3493,6 +3584,14 @@ export function createPruneMessages(factoryParams: PruneMessagesFactoryParams) {
         (context.length - (context[0]?.getType() === 'system' ? 1 : 0)),
       0
     );
+    /** Orphaned tool results dropped inside the window shift that count:
+     *  a held cut anchors on the first kept message itself. */
+    if (pruneFloorRatio != null) {
+      const firstKept = params.messages.indexOf(
+        context[context[0]?.getType() === 'system' ? 1 : 0]
+      );
+      if (firstKept > 0) lastCutOffIndex = firstKept;
+    }
 
     return {
       context,
@@ -3509,6 +3608,30 @@ export function createPruneMessages(factoryParams: PruneMessagesFactoryParams) {
       resolvedInstructionOverhead: bestInstructionOverhead,
       contextBudget: pruningBudget,
       effectiveInstructionTokens: currentInstructionTokens,
+      heldCutIndex: lastCutOffIndex,
     };
   };
+}
+
+function resolvePruneFloorRatio(
+  factoryParams: PruneMessagesFactoryParams
+): number | undefined {
+  const ratio = factoryParams.pruneFloorRatio;
+  if (factoryParams.thinkingEnabled === true || ratio == null) return undefined;
+  return Number.isFinite(ratio) && ratio > 0 && ratio < 1 ? ratio : undefined;
+}
+
+/** The budget a prune packs into: the floor when it leaves room for the instructions and the latest exchange. */
+function resolveCutBudget({
+  pruneFloorRatio,
+  pruningBudget,
+  minimumTokens,
+}: {
+  pruneFloorRatio: number | undefined;
+  pruningBudget: number;
+  minimumTokens: number;
+}): number {
+  if (pruneFloorRatio == null) return pruningBudget;
+  const floorBudget = Math.round(pruningBudget * pruneFloorRatio);
+  return floorBudget > minimumTokens ? floorBudget : pruningBudget;
 }
