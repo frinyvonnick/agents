@@ -3982,12 +3982,17 @@ export class StandardGraph extends Graph<t.BaseGraphState, t.GraphNode> {
           }
 
           if (shouldSkip) {
+            /** Reaching the per-run cap leaves the history over budget for
+             *  the rest of the run: it is said at warn, with its cause. */
             emitAgentLog(
               config,
-              'debug',
+              agentContext.summarizationExhausted ? 'warn' : 'debug',
               'graph',
               'Summarization skipped — no new messages or per-run cap reached',
               {
+                errorCode: agentContext.summarizationExhausted
+                  ? 'exhausted'
+                  : 'no_new_messages',
                 messageCount: messages.length,
                 messagesToRefineCount: messagesToRefine.length,
                 contextLength: context.length,

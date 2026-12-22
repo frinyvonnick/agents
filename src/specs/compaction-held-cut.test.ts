@@ -4,17 +4,8 @@ import {
   firstNonSystem,
   startToolLoopServer,
   runCompactingAgent,
+  refuseSummaryBeforeSend,
 } from '@/specs/helpers/compactionRun';
-
-/** A callback that refuses the summarization call before it leaves, as a content filter would. */
-export const refuseSummaryBeforeSend = {
-  name: 'refuse-summary-before-send',
-  raiseError: true,
-  awaitHandlers: true,
-  handleChatModelStart(): void {
-    throw new Error('refused before send');
-  },
-};
 
 describe('held prune cut', () => {
   it('keeps the cut still when the summary fails', async () => {

@@ -39,6 +39,16 @@ export function startToolLoopServer(
   });
 }
 
+/** A callback that refuses the summarization call before it leaves, as a content filter would. */
+export const refuseSummaryBeforeSend = {
+  name: 'refuse-summary-before-send',
+  raiseError: true,
+  awaitHandlers: true,
+  handleChatModelStart(): void {
+    throw new Error('refused before send');
+  },
+};
+
 const probe = tool(async () => 'r'.repeat(STEP_RESULT_CHARACTERS), {
   name: 'probe',
   description: 'Returns a fixed result.',

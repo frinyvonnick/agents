@@ -1725,6 +1725,7 @@ export function createSummarizeNode({
         'summarize',
         'Summarization skipped — consecutive attempts produced no usable summary',
         {
+          errorCode: 'exhausted',
           failures: agentContext.summarizationFailures,
           reason: request.reason ?? 'trigger',
         },
@@ -1754,6 +1755,7 @@ export function createSummarizeNode({
         'summarize',
         'Summarization skipped, instructions exceed context budget. Reduce the number of tools or increase maxContextTokens.',
         {
+          errorCode: 'instructions_exceed_budget',
           instructionTokens: agentContext.instructionTokens,
           maxContextTokens: maxCtx,
           breakdown: agentContext.formatTokenBudgetBreakdown(),
@@ -1810,10 +1812,11 @@ export function createSummarizeNode({
        */
       emitAgentLog(
         config,
-        'debug',
+        'warn',
         'summarize',
         'Summarization skipped — recency window retains all messages',
         {
+          errorCode: 'nothing_to_summarize',
           messagesRetained: projectedTail.length,
           retainTurns:
             agentContext.summarizationConfig?.retainRecent?.turns ??
@@ -2021,7 +2024,8 @@ export function createSummarizeNode({
         'automatic compaction';
       log(
         'warn',
-        `Summarization failed during ${preservationReason}; keeping history unchanged`
+        `Summarization failed during ${preservationReason}; keeping history unchanged`,
+        { errorCode }
       );
       agentContext.markSummarizationTriggered(state.messages.length);
       agentContext.recordSummarizationFailure();
@@ -2074,6 +2078,7 @@ export function createSummarizeNode({
       agentContext.markSummarizationTriggered(state.messages.length);
       agentContext.recordSummarizationFailure();
       log('warn', 'Summarization produced empty output', {
+        errorCode: 'empty_output',
         failures: agentContext.summarizationFailures,
         messagesToRefineCount: messagesToRefine.length,
       });
