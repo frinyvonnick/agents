@@ -3929,10 +3929,16 @@ export class StandardGraph extends Graph<t.BaseGraphState, t.GraphNode> {
               { runId: this.runId, agentId }
             );
             agentContext.markSummarizationTriggered(messages.length);
+            /** The unpruned history, not the pruned window: the compaction
+             *  request then starts with the bytes of the request before it, so
+             *  a prefix cache serves it, and the pruned messages reach the
+             *  summarizer. The summarize node falls back to the pruned window
+             *  when the history's compactable head cannot fit its budget. */
             return {
               summarizationRequest: {
                 remainingContextTokens: remainingContextTokens ?? 0,
-                windowMessages: context,
+                windowMessages: providerMessages,
+                prunedWindowMessages: context,
                 agentId: agentId || agentContext.agentId,
               },
             };

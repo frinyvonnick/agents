@@ -2,6 +2,7 @@ import { ToolMessage, HumanMessage } from '@langchain/core/messages';
 import type { UsageMetadata, BaseMessage } from '@langchain/core/messages';
 import type { RunnableConfig } from '@langchain/core/runnables';
 import type { RenderedCompactionSemanticIndex } from '@/summarization/semanticIndex';
+import type { SummarizationInputFallback } from '@/summarization/input';
 import type { StreamLimitState } from '@/llm/streamLimits';
 import type { AgentContext } from '@/agents/AgentContext';
 import type { RecencySplit } from '@/messages/recency';
@@ -32,7 +33,7 @@ import {
   STREAM_LIMIT_ATTEMPT_KEY,
 } from '@/llm/streamLimits';
 import {
-  boundSummarizationInput,
+  boundSummarizationInputOrFallback,
   SummarizationInputTooLargeError,
   DEFAULT_SUMMARY_OUTPUT_TOKENS,
   DEFAULT_RETAIN_RECENT_TOKENS,
@@ -948,6 +949,7 @@ async function runSummarizationAttempts(
     agentContext: AgentContext;
     messages: BaseMessage[];
     requiredHeadLength: number;
+    inputFallback?: SummarizationInputFallback;
     clientConfig: SummarizationClientConfig;
     summarizeConfig?: RunnableConfig;
     stepId: string;
@@ -978,6 +980,7 @@ async function runSummarizationAttempts(
     agentContext,
     messages,
     requiredHeadLength,
+    inputFallback,
     clientConfig,
     summarizeConfig,
     stepId,
@@ -1048,6 +1051,7 @@ async function runSummarizationAttempts(
           tools: summarizationTools,
           messages,
           requiredHeadLength,
+          inputFallback,
           promptText: clientConfig.promptText,
           updatePromptText: clientConfig.updatePromptText,
           priorSummaryText,
@@ -1210,9 +1214,10 @@ async function runSummarizationAttempts(
               tools: fallbackTools,
               config,
             });
-            const bounded = boundSummarizationInput({
+            const bounded = boundSummarizationInputOrFallback({
               messages,
               requiredHeadLength,
+              fallback: inputFallback,
               tokenCounter: count,
               budget,
               provider,
@@ -1596,6 +1601,23 @@ export async function resolveSummaryRecencyWindow(
   });
 }
 
+/** The pruned window a trigger request falls back to when the unpruned history cannot fit. */
+async function resolvePrunedWindowFallback(
+  agentContext: AgentContext,
+  prunedWindowMessages: BaseMessage[] | undefined,
+  queued: boolean
+): Promise<SummarizationInputFallback | undefined> {
+  if (prunedWindowMessages == null) return undefined;
+  const { head } = await resolveSummaryRecencyWindow(
+    agentContext,
+    prunedWindowMessages,
+    queued
+  );
+  return head.length > 0
+    ? { messages: prunedWindowMessages, requiredHeadLength: head.length }
+    : undefined;
+}
+
 export function createSummarizeNode({
   agentContext,
   graph: adapterGraph,
@@ -1762,6 +1784,11 @@ export function createSummarizeNode({
         };
 
     const messagesToRefine = compactableHead;
+    const inputFallback = await resolvePrunedWindowFallback(
+      agentContext,
+      request.prunedWindowMessages,
+      queued
+    );
 
     if (
       messagesToRefine.length === 0 ||
@@ -1973,6 +2000,7 @@ export function createSummarizeNode({
       agentContext,
       messages: windowMessages,
       requiredHeadLength: messagesToRefine.length,
+      inputFallback,
       onUsage: (attempt) => {
         attemptUsage.push(attempt);
         runStep.usage = buildSummarizationStepUsage(attemptUsage);
@@ -2480,6 +2508,7 @@ async function summarizeWithCacheHit({
   tools,
   messages,
   requiredHeadLength,
+  inputFallback,
   promptText,
   updatePromptText,
   priorSummaryText,
@@ -2503,6 +2532,7 @@ async function summarizeWithCacheHit({
   tools?: t.GraphTools;
   messages: BaseMessage[];
   requiredHeadLength: number;
+  inputFallback?: SummarizationInputFallback;
   promptText: string;
   updatePromptText?: string;
   priorSummaryText: string;
@@ -2553,9 +2583,10 @@ async function summarizeWithCacheHit({
       graph
     );
     signalConfig?.signal?.throwIfAborted();
-    const boundedHistory = boundSummarizationInput({
+    const boundedHistory = boundSummarizationInputOrFallback({
       messages,
       requiredHeadLength,
+      fallback: inputFallback,
       tokenCounter: count,
       budget: Math.floor(
         Math.min(

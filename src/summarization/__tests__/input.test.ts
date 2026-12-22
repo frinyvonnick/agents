@@ -3,6 +3,7 @@ import type { BaseMessage } from '@langchain/core/messages';
 import {
   boundSummarizationInput,
   SummarizationInputTooLargeError,
+  boundSummarizationInputOrFallback,
 } from '../input';
 import { Providers } from '@/common';
 
@@ -107,6 +108,53 @@ describe('boundSummarizationInput', () => {
     const messages = [new HumanMessage('newest')];
     expect(() =>
       boundSummarizationInput({ ...params, messages, budget: 5 })
+    ).toThrow(SummarizationInputTooLargeError);
+  });
+});
+
+describe('boundSummarizationInputOrFallback', () => {
+  const history = [
+    new HumanMessage('pruned question'),
+    new AIMessage('pruned answer'),
+    new HumanMessage('question'),
+    new AIMessage('answer'),
+    new HumanMessage('latest'),
+  ];
+  const window = history.slice(2);
+
+  it('keeps the unpruned history when its head fits', () => {
+    expect(
+      boundSummarizationInputOrFallback({
+        ...params,
+        messages: history,
+        requiredHeadLength: 4,
+        budget: 40,
+        fallback: { messages: window, requiredHeadLength: 2 },
+      })
+    ).toEqual(history.slice(0, 4));
+  });
+
+  it('falls back to the pruned window when the history head cannot fit', () => {
+    expect(
+      boundSummarizationInputOrFallback({
+        ...params,
+        messages: history,
+        requiredHeadLength: 4,
+        budget: 20,
+        fallback: { messages: window, requiredHeadLength: 2 },
+      })
+    ).toEqual(window.slice(0, 2));
+  });
+
+  it('still refuses when neither fits', () => {
+    expect(() =>
+      boundSummarizationInputOrFallback({
+        ...params,
+        messages: history,
+        requiredHeadLength: 4,
+        budget: 10,
+        fallback: { messages: window, requiredHeadLength: 2 },
+      })
     ).toThrow(SummarizationInputTooLargeError);
   });
 });

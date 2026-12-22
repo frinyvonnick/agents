@@ -16,6 +16,29 @@ export class SummarizationInputTooLargeError extends Error {
   }
 }
 
+/** What a summarization request reads when its own compactable head cannot fit. */
+export interface SummarizationInputFallback {
+  messages: BaseMessage[];
+  requiredHeadLength: number;
+}
+
+/** Bounds `messages`, or `fallback` when the head of `messages` cannot fit the budget. */
+export function boundSummarizationInputOrFallback({
+  fallback,
+  ...params
+}: Parameters<typeof boundSummarizationInput>[0] & {
+  fallback?: SummarizationInputFallback;
+}): BaseMessage[] {
+  try {
+    return boundSummarizationInput(params);
+  } catch (error) {
+    if (fallback == null || !(error instanceof SummarizationInputTooLargeError)) {
+      throw error;
+    }
+    return boundSummarizationInput({ ...params, ...fallback });
+  }
+}
+
 /** Compresses tool output, then omits only the tail retained verbatim after compaction. */
 export function boundSummarizationInput({
   messages,

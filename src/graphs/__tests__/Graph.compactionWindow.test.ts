@@ -29,7 +29,7 @@ function makeGraph(mode: 'normal' | 'manual' | 'trigger'): StandardGraph {
   });
 }
 
-it('manual and automatic requests carry the normal turn’s pruned window, not 720 stored messages', async () => {
+it('a manual request carries the normal turn’s pruned window, an automatic one the unpruned history', async () => {
   const messages: BaseMessage[] = [];
   for (let i = 0; i < 360; i++) messages.push(new HumanMessage(`q${i}`), new AIMessage(`a${i}`));
   const normal = makeGraph('normal');
@@ -41,9 +41,10 @@ it('manual and automatic requests carry the normal turn’s pruned window, not 7
   const pruned = model.calls[0].filter(message => message.getType() !== 'system');
   expect(pruned.length).toBeLessThan(720);
   expect(pruned.length).toBeGreaterThan(0);
-  for (const mode of ['manual', 'trigger'] as const) {
-    const graph = makeGraph(mode);
-    const result = await graph.createCallModel('agent')({messages}, config);
-    expect(result.summarizationRequest?.windowMessages).toEqual(pruned);
-  }
+  const manual = await makeGraph('manual').createCallModel('agent')({messages}, config);
+  expect(manual.summarizationRequest?.windowMessages).toEqual(pruned);
+  /** The summarize node bounds it to the budget; sending it whole keeps the request prefix. */
+  const automatic = await makeGraph('trigger').createCallModel('agent')({messages}, config);
+  expect(automatic.summarizationRequest?.windowMessages).toEqual(messages);
+  expect(automatic.summarizationRequest?.prunedWindowMessages).toEqual(pruned);
 });

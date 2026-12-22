@@ -129,6 +129,12 @@ export interface SummarizationNodeInput {
   agentId: string;
   /** Pruned, masked provider history from the turn requesting compaction. */
   windowMessages?: BaseMessage[];
+  /**
+   * The pruned window, when `windowMessages` carries the unpruned history
+   * instead: summarized in its place when the history's compactable head
+   * cannot fit the summarizer's budget.
+   */
+  prunedWindowMessages?: BaseMessage[];
   /** Preflighted recency cut for a queued request. */
   queuedTailStartIndex?: number;
   /**
