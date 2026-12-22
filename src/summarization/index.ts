@@ -71,6 +71,13 @@ export function _resetUnrecognizedTriggerWarnings(): void {
  * unavailable for a token_ratio trigger), returns `false` — we cannot evaluate the condition,
  * so we do not fire.
  */
+/** Whether `trigger` measures context tokens, so it can fire before any prune. */
+export function isTokenSummarizationTrigger(
+  trigger: SummarizationTrigger | undefined
+): boolean {
+  return trigger?.type === 'token_ratio' || trigger?.type === 'remaining_tokens';
+}
+
 export function shouldTriggerSummarization(params: {
   trigger?: SummarizationTrigger;
   maxContextTokens?: number;

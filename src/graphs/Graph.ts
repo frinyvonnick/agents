@@ -176,6 +176,7 @@ import {
   withLangfuseRuntimeScope,
 } from '@/langfuseRuntimeScope';
 import {
+  isTokenSummarizationTrigger,
   ManualSummarizationSkippedError,
   shouldTriggerSummarization,
 } from '@/summarization';
@@ -3882,10 +3883,34 @@ export class StandardGraph extends Graph<t.BaseGraphState, t.GraphNode> {
           return summarizeOnlyStep;
         }
 
+        const summarizationTrigger = agentContext.summarizationConfig?.trigger;
+        const triggerTokens = {
+          trigger: summarizationTrigger,
+          maxContextTokens: agentContext.maxContextTokens,
+          prePruneContextTokens:
+            prePruneContextTokens != null
+              ? prePruneContextTokens + agentContext.instructionTokens
+              : undefined,
+          remainingContextTokens,
+        };
+        /** A token trigger reached before the prune drops anything summarizes
+         *  first: the oldest messages are summarized instead of pruned, and
+         *  the requests before the summary keep their start. */
+        const preventiveSummarization =
+          agentContext.summarizationEnabled === true &&
+          Array.isArray(messagesToRefine) &&
+          messagesToRefine.length === 0 &&
+          isTokenSummarizationTrigger(summarizationTrigger) &&
+          !agentContext.summarizationExhausted &&
+          !agentContext.shouldSkipSummarization(messages.length) &&
+          shouldTriggerSummarization({
+            ...triggerTokens,
+            messagesToRefineCount: 1,
+          });
         const hasPrunedMessages =
           agentContext.summarizationEnabled === true &&
           Array.isArray(messagesToRefine) &&
-          messagesToRefine.length > 0;
+          (messagesToRefine.length > 0 || preventiveSummarization);
 
         if (hasPrunedMessages) {
           const shouldSkip =
@@ -3893,16 +3918,11 @@ export class StandardGraph extends Graph<t.BaseGraphState, t.GraphNode> {
             agentContext.shouldSkipSummarization(messages.length);
           const triggerResult =
             !shouldSkip &&
-            shouldTriggerSummarization({
-              trigger: agentContext.summarizationConfig?.trigger,
-              maxContextTokens: agentContext.maxContextTokens,
-              prePruneContextTokens:
-                prePruneContextTokens != null
-                  ? prePruneContextTokens + agentContext.instructionTokens
-                  : undefined,
-              remainingContextTokens,
-              messagesToRefineCount: messagesToRefine.length,
-            });
+            (preventiveSummarization ||
+              shouldTriggerSummarization({
+                ...triggerTokens,
+                messagesToRefineCount: messagesToRefine.length,
+              }));
 
           if (triggerResult) {
             emitAgentLog(

@@ -1,7 +1,17 @@
 import {
   shouldTriggerSummarization,
+  isTokenSummarizationTrigger,
   _resetUnrecognizedTriggerWarnings,
 } from '@/summarization';
+
+describe('isTokenSummarizationTrigger', () => {
+  it('is true only for triggers measured in tokens', () => {
+    expect(isTokenSummarizationTrigger({ type: 'token_ratio', value: 0.8 })).toBe(true);
+    expect(isTokenSummarizationTrigger({ type: 'remaining_tokens', value: 500 })).toBe(true);
+    expect(isTokenSummarizationTrigger({ type: 'messages_to_refine', value: 1 })).toBe(false);
+    expect(isTokenSummarizationTrigger(undefined)).toBe(false);
+  });
+});
 
 describe('shouldTriggerSummarization', () => {
   it('uses pre-prune pressure for token_ratio triggers when messages were pruned', () => {
