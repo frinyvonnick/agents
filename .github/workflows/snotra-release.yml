@@ -1,0 +1,80 @@
+# Snotra fork: builds the `snotra` branch and attaches the package tarball to a
+# GitHub release. Nothing goes to npm: the LibreChat fork installs the tarball
+# by its release URL through a root `overrides` entry, and the lockfile pins
+# its integrity.
+#
+# Run it by pushing a tag `v<upstream version>-snotra.<n>` on the `snotra`
+# branch, e.g. `v4.2.31-snotra.1`. The upstream workflows (publish.yml, ci.yml)
+# stay disabled on the fork: publish.yml would try to publish @librechat/agents.
+name: Snotra release
+
+on:
+  push:
+    tags:
+      - 'v*-snotra.*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Use Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24.x'
+
+      - name: Check the tag names the upstream version of package.json
+        id: version
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          VERSION="${TAG#v}"
+          BASE="${VERSION%%-snotra.*}"
+          PACKAGE_VERSION=$(node -p "require('./package.json').version")
+          if [ "$BASE" != "$PACKAGE_VERSION" ]; then
+            echo "::error title=Version mismatch::Tag $TAG is not based on package.json version $PACKAGE_VERSION."
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/snotra; then
+            echo "::error title=Tag outside snotra::Tag $TAG does not point at the snotra branch."
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Test the summarization and pruning suites
+        run: npx jest src/graphs src/summarization src/messages src/specs/summar src/specs/prune src/specs/compaction
+        env:
+          NODE_OPTIONS: --experimental-vm-modules
+
+      - name: Build
+        run: npm run build
+        env:
+          NODE_ENV: production
+
+      - name: Pack under the Snotra version
+        run: |
+          npm version "${{ steps.version.outputs.version }}" --no-git-tag-version
+          npm pack
+
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          TARBALL="librechat-agents-${VERSION}.tgz"
+          INTEGRITY="sha512-$(openssl dgst -sha512 -binary "$TARBALL" | base64 -w0)"
+          gh release create "$GITHUB_REF_NAME" "$TARBALL" \
+            --target "$GITHUB_SHA" \
+            --title "$GITHUB_REF_NAME" \
+            --notes "Snotra build of @librechat/agents ${VERSION%%-snotra.*} with the commits of the snotra branch. Integrity: ${INTEGRITY}"
