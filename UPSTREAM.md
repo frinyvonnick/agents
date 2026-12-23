@@ -38,6 +38,7 @@ runs it.
 | `fa83a2c5` | The held cut is held by message id, so another turn's list is never cut by it |
 | `3ca7c33a` | The release workflow pins its actions and checks this list |
 | `1f18554b` | The release check counts from the tag's upstream version; the write token stays out of git |
+| `ac1fdf3a` | Two submodule links from upstream v3.7.17, without `.gitmodules`, leave the index: the checkout of the release no longer fails on them |
 
 ## 4. Scenarios, seen from outside
 
@@ -106,7 +107,7 @@ Commit: `6a580655` — Test: `src/specs/compaction-exit-logs.test.ts`
   whose base differs from `package.json`, or outside `snotra`, fails; the list is checked from the
   upstream version the tag names, and the checkout keeps no token for the install scripts
 
-Commit: `8a2fc532`, `3ca7c33a`, `1f18554b` — Test: none outside the run itself (seen in its first release)
+Commit: `8a2fc532`, `3ca7c33a`, `1f18554b`, `ac1fdf3a` — Test: none outside the run itself (seen in its first release)
 
 ## 5. Commits that left
 
