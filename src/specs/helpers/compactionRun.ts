@@ -3,7 +3,10 @@ import { tool } from '@langchain/core/tools';
 import { AIMessage, HumanMessage } from '@langchain/core/messages';
 import type { BaseMessage } from '@langchain/core/messages';
 import type { RecordedRequest } from '@/specs/helpers/recordingOpenAIServer';
-import { startRecordingOpenAIServer, textOf } from '@/specs/helpers/recordingOpenAIServer';
+import {
+  startRecordingOpenAIServer,
+  textOf,
+} from '@/specs/helpers/recordingOpenAIServer';
 import { GraphEvents, Providers } from '@/common';
 import { Run } from '@/run';
 
@@ -32,9 +35,9 @@ export function startToolLoopServer(
     reply: (index) =>
       index < agentSteps
         ? {
-          content: `step ${index + 1}`,
-          toolCalls: [{ id: `step_${index + 1}`, name: 'probe' }],
-        }
+            content: `step ${index + 1}`,
+            toolCalls: [{ id: `step_${index + 1}`, name: 'probe' }],
+          }
         : { content: 'done' },
   });
 }
@@ -60,7 +63,9 @@ export async function runCompactingAgent(
   baseURL: string,
   runId: string,
   messages: BaseMessage[],
-  summarizationConfig: Record<string, unknown>
+  summarizationConfig: Record<string, unknown>,
+  /** A next turn on the same run, as a reused graph gets it. */
+  nextTurn?: BaseMessage[]
 ): Promise<AgentLog[]> {
   const logs: AgentLog[] = [];
   const run = await Run.create({
@@ -102,11 +107,15 @@ export async function runCompactingAgent(
       ],
     },
   } as never);
-  await run.processStream({ messages }, {
+  const config = {
     configurable: { thread_id: runId },
     version: 'v2',
     recursionLimit: 200,
-  } as never);
+  };
+  await run.processStream({ messages }, config as never);
+  if (nextTurn != null) {
+    await run.processStream({ messages: nextTurn }, config as never);
+  }
   return logs;
 }
 

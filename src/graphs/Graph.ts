@@ -66,6 +66,7 @@ import {
   cloneMessage,
   CALIBRATION_RATIO_MAX,
   DEFAULT_PRUNE_FLOOR_RATIO,
+  findHeldCutIndex,
   createPruneMessages,
   projectToolMessagesForProvider,
   syncBudgetDerivedFields,
@@ -1152,7 +1153,7 @@ export abstract class Graph<
   protected createSubagentFadingResumeState(): Pick<
     SubagentGraphResumeState,
     'fadingTier' | 'fadingTiers'
-    > {
+  > {
     return {};
   }
 
@@ -1197,8 +1198,8 @@ export abstract class Graph<
       ...(this._toolOutputRegistry == null
         ? {}
         : {
-          toolOutputReferences: this._toolOutputRegistry.snapshotState(runId),
-        }),
+            toolOutputReferences: this._toolOutputRegistry.snapshotState(runId),
+          }),
     };
   }
 
@@ -2186,8 +2187,8 @@ export class StandardGraph extends Graph<t.BaseGraphState, t.GraphNode> {
         ],
         ...(this.latestCompletionByStep.has(runStep.id)
           ? {
-            latestCompletionAt: this.latestCompletionByStep.get(runStep.id),
-          }
+              latestCompletionAt: this.latestCompletionByStep.get(runStep.id),
+            }
           : {}),
         openMessageStep:
           this.openMessageStepByAgent.get(agentKey) === runStep.id,
@@ -2201,8 +2202,8 @@ export class StandardGraph extends Graph<t.BaseGraphState, t.GraphNode> {
       ...(this.stopContinuationExecutionId === ''
         ? {}
         : {
-          stopContinuationExecutionId: this.stopContinuationExecutionId,
-        }),
+            stopContinuationExecutionId: this.stopContinuationExecutionId,
+          }),
       streamSegment: this.streamSegment,
       toolCallSteps: [...this.toolCallStepIds].map(([toolCallId, stepId]) => ({
         toolCallId,
@@ -2997,7 +2998,7 @@ export class StandardGraph extends Graph<t.BaseGraphState, t.GraphNode> {
   protected override createSubagentFadingResumeState(): Pick<
     SubagentGraphResumeState,
     'fadingTier' | 'fadingTiers'
-    > {
+  > {
     const fadingTier = this.getFadingTier();
     const fadingTiers = this.getFadingTiers();
     return {
@@ -3290,7 +3291,7 @@ export class StandardGraph extends Graph<t.BaseGraphState, t.GraphNode> {
     const traditionalToolMap =
       graphTools && graphTools.length > 0
         ? new Map([
-          ...(currentToolMap ??
+            ...(currentToolMap ??
               new Map(
                 baseTools
                   .filter(
@@ -3298,10 +3299,10 @@ export class StandardGraph extends Graph<t.BaseGraphState, t.GraphNode> {
                   )
                   .map((t) => [t.name, t] as [string, t.GenericTool])
               )),
-          ...graphTools
-            .filter((t): t is t.GenericTool & { name: string } => 'name' in t)
-            .map((t) => [t.name, t] as [string, t.GenericTool]),
-        ])
+            ...graphTools
+              .filter((t): t is t.GenericTool & { name: string } => 'name' in t)
+              .map((t) => [t.name, t] as [string, t.GenericTool]),
+          ])
         : currentToolMap;
 
     const node = new CustomToolNode<t.BaseGraphState>({
@@ -3777,10 +3778,11 @@ export class StandardGraph extends Graph<t.BaseGraphState, t.GraphNode> {
               ? (agentContext.summarizationConfig?.pruneFloorRatio ??
                 DEFAULT_PRUNE_FLOOR_RATIO)
               : undefined,
-          heldCutIndex:
-            agentContext.heldCut?.summaryVersion === agentContext.summaryVersion
-              ? agentContext.heldCut.index
-              : undefined,
+          heldCutIndex: findHeldCutIndex(
+            providerMessages,
+            agentContext.heldCut,
+            agentContext.summaryVersion
+          ),
           getInstructionTokens: () => agentContext.instructionTokens,
           log: (level, message, data) => {
             emitAgentLog(config, level, 'prune', message, data, {
@@ -3832,7 +3834,10 @@ export class StandardGraph extends Graph<t.BaseGraphState, t.GraphNode> {
         }
         agentContext.fadingTier = fadingTier;
         agentContext.heldCut = {
-          index: heldCutIndex ?? 0,
+          messageId:
+            heldCutIndex != null && heldCutIndex > 0
+              ? providerMessages[heldCutIndex]?.id
+              : undefined,
           summaryVersion: agentContext.summaryVersion,
         };
         if (resolvedInstructionOverhead != null) {
@@ -4169,15 +4174,15 @@ export class StandardGraph extends Graph<t.BaseGraphState, t.GraphNode> {
             formatting:
               primary && projection.availableMessageTokens != null
                 ? {
-                  formattingTokens:
+                    formattingTokens:
                       projection.projectedMessageTokens -
                       projection.availableMessageTokens +
                       Math.min(
                         projection.availableMessageTokens,
                         Math.max(0, contextUsage?.remainingContextTokens ?? 0)
                       ),
-                  availableMessageTokens: projection.availableMessageTokens,
-                }
+                    availableMessageTokens: projection.availableMessageTokens,
+                  }
                 : undefined,
           });
         }
@@ -4385,19 +4390,19 @@ export class StandardGraph extends Graph<t.BaseGraphState, t.GraphNode> {
             | undefined;
           return options?.promptCache === true
             ? trackProviderMessageOrigins(
-              candidate,
-              addBedrockTailCacheControl(
                 candidate,
-                resolveBedrockPromptCacheTtl(
-                  options.promptCacheTtl,
-                  options.model
-                ),
-                {
-                  excludeToolTurns: isNovaModelId(options.model),
-                  maxCachePoints: 2,
-                }
+                addBedrockTailCacheControl(
+                  candidate,
+                  resolveBedrockPromptCacheTtl(
+                    options.promptCacheTtl,
+                    options.model
+                  ),
+                  {
+                    excludeToolTurns: isNovaModelId(options.model),
+                    maxCachePoints: 2,
+                  }
+                )
               )
-            )
             : candidate;
         }
         if (
@@ -4410,12 +4415,12 @@ export class StandardGraph extends Graph<t.BaseGraphState, t.GraphNode> {
         const options = clientOptions as t.AnthropicClientOptions | undefined;
         return options?.promptCache === true
           ? trackProviderMessageOrigins(
-            candidate,
-            addTailCacheControl(
               candidate,
-              resolvePromptCacheTtl(options.promptCacheTtl)
+              addTailCacheControl(
+                candidate,
+                resolvePromptCacheTtl(options.promptCacheTtl)
+              )
             )
-          )
           : candidate;
       };
 
@@ -4657,11 +4662,11 @@ export class StandardGraph extends Graph<t.BaseGraphState, t.GraphNode> {
         preparedRequest.measurement ?? measureProviderPayload(finalMessages);
       const preInvokeContextOverflowError = !finalProjection.fits
         ? createProviderPayloadOverflowError({
-          projection: finalProjection,
-          provider: agentContext.provider,
-          info: 'Provider message formatting exceeded the context budget and no safe synthetic-context compaction could make it fit.',
-          primary: true,
-        })
+            projection: finalProjection,
+            provider: agentContext.provider,
+            info: 'Provider message formatting exceeded the context budget and no safe synthetic-context compaction could make it fit.',
+            primary: true,
+          })
         : undefined;
 
       if (
@@ -4699,10 +4704,10 @@ export class StandardGraph extends Graph<t.BaseGraphState, t.GraphNode> {
           const toolPct =
             budgetBreakdown.toolSchemaTokens > 0
               ? Math.round(
-                (budgetBreakdown.toolSchemaTokens /
+                  (budgetBreakdown.toolSchemaTokens /
                     budgetBreakdown.instructionTokens) *
                     100
-              )
+                )
               : 0;
           guidance =
             toolPct > 50
@@ -4837,9 +4842,9 @@ export class StandardGraph extends Graph<t.BaseGraphState, t.GraphNode> {
             agentContext.langfuse
           )
             ? resolveToolOutputTracingConfig(
-              this.langfuse,
-              agentContext.langfuse
-            )
+                this.langfuse,
+                agentContext.langfuse
+              )
             : undefined,
         });
         if (langfuseHandler != null) {
@@ -5022,11 +5027,11 @@ export class StandardGraph extends Graph<t.BaseGraphState, t.GraphNode> {
           const formattingRecovery =
             !stalled && formatting != null && agentContext.tokenCounter != null
               ? planFormattingOverflowRecovery({
-                provider: agentContext.provider,
-                formatting,
-                reserveTokens: agentContext.formattingReserveTokens,
-                attemptsSoFar: agentContext.overflowRecoveryAttempts,
-              })
+                  provider: agentContext.provider,
+                  formatting,
+                  reserveTokens: agentContext.formattingReserveTokens,
+                  attemptsSoFar: agentContext.overflowRecoveryAttempts,
+                })
               : null;
           if (formattingRecovery != null) {
             return formattingRecovery;
@@ -5054,20 +5059,20 @@ export class StandardGraph extends Graph<t.BaseGraphState, t.GraphNode> {
           const translatedRecovery =
             fallbackContext != null
               ? {
-                ...recovery,
-                budgetTokens: minDefined(
-                  getBlindRecoveryBudget(agentContext.maxContextTokens),
-                  localMeasurement != null
-                    ? recovery.budgetTokens
-                    : translateRecoveryBudget(
-                      recovery.budgetTokens,
-                      recovery.observedCalibrationRatio ??
+                  ...recovery,
+                  budgetTokens: minDefined(
+                    getBlindRecoveryBudget(agentContext.maxContextTokens),
+                    localMeasurement != null
+                      ? recovery.budgetTokens
+                      : translateRecoveryBudget(
+                          recovery.budgetTokens,
+                          recovery.observedCalibrationRatio ??
                             CALIBRATION_RATIO_MAX,
-                      agentContext.calibrationRatio
-                    )
-                ),
-                observedCalibrationRatio: undefined,
-              }
+                          agentContext.calibrationRatio
+                        )
+                  ),
+                  observedCalibrationRatio: undefined,
+                }
               : recovery;
           const canReduceContext =
             canSummarizeOverflow ||
@@ -5142,9 +5147,9 @@ export class StandardGraph extends Graph<t.BaseGraphState, t.GraphNode> {
                     fallbackMaxContextTokens == null
                       ? primaryContextBudget
                       : Math.min(
-                        primaryContextBudget ?? fallbackMaxContextTokens,
-                        fallbackMaxContextTokens
-                      );
+                          primaryContextBudget ?? fallbackMaxContextTokens,
+                          fallbackMaxContextTokens
+                        );
                   const measureFallback = (
                     candidate: BaseMessage[]
                   ): ReturnType<typeof measureProviderPayload> =>
@@ -5159,18 +5164,18 @@ export class StandardGraph extends Graph<t.BaseGraphState, t.GraphNode> {
                       resolveClientOptionsModel(fallbackClientOptions) !==
                         resolveClientOptionsModel(agentContext.clientOptions))
                       ? trackProviderMessageOrigins(
-                        fallbackMessages,
-                        stripSignedReasoning(
                           fallbackMessages,
-                          agentContext.provider
+                          stripSignedReasoning(
+                            fallbackMessages,
+                            agentContext.provider
+                          )
                         )
-                      )
                       : fallbackMessages;
                   const source = agentContext.useLegacyContent
                     ? trackProviderMessageOrigins(
-                      replaySafeMessages,
-                      formatContentStrings(replaySafeMessages)
-                    )
+                        replaySafeMessages,
+                        formatContentStrings(replaySafeMessages)
+                      )
                     : replaySafeMessages;
                   const boundedSource = trackProviderMessageOrigins(
                     source,
@@ -5207,13 +5212,13 @@ export class StandardGraph extends Graph<t.BaseGraphState, t.GraphNode> {
                       fallbackClientOptions as { model?: string }
                     )
                       ? trackProviderMessageOrigins(
-                        candidate,
-                        sanitizeOrphanToolBlocks(
                           candidate,
-                          (original, clone) =>
-                            contextPressure.trackClone(original, clone)
+                          sanitizeOrphanToolBlocks(
+                            candidate,
+                            (original, clone) =>
+                              contextPressure.trackClone(original, clone)
+                          )
                         )
-                      )
                       : candidate;
                     const cached = applyServingTailCache(
                       sanitized,
@@ -5834,19 +5839,19 @@ export class StandardGraph extends Graph<t.BaseGraphState, t.GraphNode> {
             const configuredRequest: GraphFactoryRequest =
               request.kind === 'multi-agent'
                 ? {
-                  kind: 'multi-agent',
-                  input: {
-                    ...request.input,
-                    toolExecution: runtimeConfig.toolExecution,
-                  },
-                }
+                    kind: 'multi-agent',
+                    input: {
+                      ...request.input,
+                      toolExecution: runtimeConfig.toolExecution,
+                    },
+                  }
                 : {
-                  kind: 'standard',
-                  input: {
-                    ...request.input,
-                    toolExecution: runtimeConfig.toolExecution,
-                  },
-                };
+                    kind: 'standard',
+                    input: {
+                      ...request.input,
+                      toolExecution: runtimeConfig.toolExecution,
+                    },
+                  };
             const childGraph = graphFactory(configuredRequest);
             if (subagentModelOverride != null) {
               childGraph.overrideModel = subagentModelOverride;
@@ -6088,8 +6093,8 @@ export class StandardGraph extends Graph<t.BaseGraphState, t.GraphNode> {
         ...(this.claimQueuedCompaction == null
           ? {}
           : {
-            queuedCompactionDeferredCount: this.queuedCompactionDeferredCount,
-          }),
+              queuedCompactionDeferredCount: this.queuedCompactionDeferredCount,
+            }),
         ...(clearsManualSummary ? { manualSummary: '' } : {}),
         runStepState: this.createRunStepResumeState(),
       };
@@ -6289,9 +6294,9 @@ export class StandardGraph extends Graph<t.BaseGraphState, t.GraphNode> {
           result.messages == null
             ? compacted.messages
             : [
-              compacted.messages[0],
-              ...messagesStateReducer(messages, result.messages),
-            ],
+                compacted.messages[0],
+                ...messagesStateReducer(messages, result.messages),
+              ],
       };
     };
     return new StateGraph(StateAnnotation)
@@ -6429,9 +6434,9 @@ export class StandardGraph extends Graph<t.BaseGraphState, t.GraphNode> {
 
           const unmarkHandlerDispatchedEvent = handler
             ? this.markHandlerDispatchedEvent(
-              GraphEvents.ON_RUN_STEP,
-              runStep.id
-            )
+                GraphEvents.ON_RUN_STEP,
+                runStep.id
+              )
             : undefined;
           try {
             if (resolvedConfig) {
@@ -6850,9 +6855,9 @@ export class StandardGraph extends Graph<t.BaseGraphState, t.GraphNode> {
     const errorDetail =
       error?.message != null
         ? `: ${serializeToolContentBounded(
-          error.message,
-          Math.max(0, eventValueLimit - errorOutputPrefix.length - 2)
-        )}`
+            error.message,
+            Math.max(0, eventValueLimit - errorOutputPrefix.length - 2)
+          )}`
         : '';
 
     const runStep = graph.getRunStep(stepId);

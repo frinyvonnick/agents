@@ -369,9 +369,9 @@ export class AgentContext {
       compactionSemanticIndex == null
         ? agentConfig
         : {
-          ...agentConfig,
-          compactionSemanticIndex: agentContext.compactionSemanticIndex,
-        };
+            ...agentConfig,
+            compactionSemanticIndex: agentContext.compactionSemanticIndex,
+          };
     agentContext.subagentConfigs = subagentConfigs;
     agentContext.maxSubagentDepth = maxSubagentDepth;
     /**
@@ -522,8 +522,12 @@ export class AgentContext {
   calibrationRatio: number = 1;
   /** Latched context-fading tier from the pruner — persisted across runs via contextMeta. */
   fadingTier?: t.FadingTier;
-  /** The prune's first kept message and the summary it belongs to; a rebuilt pruner keeps it. */
-  heldCut?: { index: number; summaryVersion: number };
+  /**
+   * The id of the prune's first kept message and the summary it belongs to; a
+   * rebuilt pruner keeps it. Held by id, not rank: a rank from another list of
+   * messages would cut messages that fit the budget.
+   */
+  heldCut?: { messageId?: string; summaryVersion: number };
   /** Provider-observed instruction overhead from the pruner's best-variance turn. */
   resolvedInstructionOverhead?: number;
   private _pendingOriginalToolContent?: Map<number, string>;
@@ -931,10 +935,10 @@ export class AgentContext {
     const directOnlyBoundary =
       directOnlyToolNames.length > 0
         ? `\nCall these tools directly; never list them in the \`tool_manifest\` or reference them inside ${programmaticRunnerNames}: ${directOnlyToolNames
-          .map((name) => `\`${name}\``)
-          .join(
-            ', '
-          )}. Every ${programmaticRunnerNames} call must include a \`tool_manifest\` containing the registered names or sandbox names used by its code; the manifest is validated before execution starts.`
+            .map((name) => `\`${name}\``)
+            .join(
+              ', '
+            )}. Every ${programmaticRunnerNames} call must include a \`tool_manifest\` containing the registered names or sandbox names used by its code; the manifest is validated before execution starts.`
         : '';
     const runtimes = new Set(
       programmaticTools.flatMap((tool) => tool.runtimes)
@@ -1411,10 +1415,10 @@ export class AgentContext {
         // tools, the stable block and the markers already in the body.
         const toolPoints = bedrockCache
           ? Number(
-            supportsBedrockToolCache(
-              (this.clientOptions as { model?: string } | undefined)?.model
+              supportsBedrockToolCache(
+                (this.clientOptions as { model?: string } | undefined)?.model
+              )
             )
-          )
           : 1;
         const stablePoints = stableInstructions !== '' ? 1 : 0;
         const markers = countMarkedBlocks(
@@ -1838,6 +1842,8 @@ export class AgentContext {
    * Reset context for a new run
    */
   reset(options?: { preserveOriginalToolContent?: boolean }): void {
+    /** A new run starts from other messages: the held cut does not carry over. */
+    this.heldCut = undefined;
     this._fadingTierReset = false;
     this.systemMessageTokens = 0;
     this.dynamicInstructionTokens = 0;
@@ -2500,7 +2506,7 @@ export class AgentContext {
             message as ToolMessage,
             value as BaseMessage['content'],
             artifact
-        );
+          );
     return {
       message: copy(typeof readable === 'string' ? readable : [...readable]),
       canonical: copy(readable),

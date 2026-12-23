@@ -91,6 +91,26 @@ export const DEFAULT_RESERVE_RATIO = 0.05;
 /** Default share of the pruning budget a summarizing agent's prune cuts down to, then holds. */
 export const DEFAULT_PRUNE_FLOOR_RATIO = 0.6;
 
+/**
+ * Finds the held prune cut again in `messages`: the rank of the message whose
+ * id was held, for the same summary. `undefined` when nothing is held, the
+ * summary changed or that message is not in the list (another turn's list):
+ * the prune then cuts afresh and never drops a message that fits the budget.
+ */
+export function findHeldCutIndex(
+  messages: ReadonlyArray<{ id?: string }>,
+  heldCut: { messageId?: string; summaryVersion: number } | undefined,
+  summaryVersion: number
+): number | undefined {
+  if (heldCut?.messageId == null || heldCut.summaryVersion !== summaryVersion) {
+    return undefined;
+  }
+  const index = messages.findIndex(
+    (message) => message.id === heldCut.messageId
+  );
+  return index > 0 ? index : undefined;
+}
+
 /** Provider framing reserved for the assistant reply label. */
 export const REPLY_PRIMER_TOKENS = 3;
 
@@ -726,17 +746,17 @@ export function sanitizeOrphanToolBlocks(
         );
         const keptContent = Array.isArray(msgAny.content)
           ? (msgAny.content as Array<Record<string, unknown>>).filter(
-            (block) => {
-              if (typeof block !== 'object') return true;
-              if (
-                (block.type === 'tool_use' || block.type === 'tool_call') &&
+              (block) => {
+                if (typeof block !== 'object') return true;
+                if (
+                  (block.type === 'tool_use' || block.type === 'tool_call') &&
                   typeof block.id === 'string'
-              ) {
-                return allToolResultIds.has(block.id);
+                ) {
+                  return allToolResultIds.has(block.id);
+                }
+                return true;
               }
-              return true;
-            }
-          )
+            )
           : msgAny.content;
         if (
           keptToolCalls.length === 0 &&
@@ -792,11 +812,11 @@ function addThinkingBlock(
   const content: MessageContentComplex[] = Array.isArray(message.content)
     ? (message.content as MessageContentComplex[])
     : [
-      {
-        type: ContentTypes.TEXT,
-        text: message.content,
-      },
-    ];
+        {
+          type: ContentTypes.TEXT,
+          text: message.content,
+        },
+      ];
   /** Edge case, the message already has the thinking block */
   if (content[0]?.type === thinkingBlock.type) {
     return message;
@@ -1325,13 +1345,13 @@ export function applyFadingCaps(params: FadingApplyParams): FadingApplyResult {
 
   const inputs = Number.isFinite(caps.inputChars)
     ? applyToolCallInputCaps({
-      messages,
-      canonicalMessages: params.canonicalMessages,
-      maxInputChars: caps.inputChars,
-      indexTokenCountMap,
-      tokenCounter,
-      fromIndex,
-    })
+        messages,
+        canonicalMessages: params.canonicalMessages,
+        maxInputChars: caps.inputChars,
+        indexTokenCountMap,
+        tokenCounter,
+        fromIndex,
+      })
     : 0;
 
   return { truncated, inputs, masked: maskedCount, consumedBoundary };
@@ -1743,10 +1763,10 @@ function readBoundedTruncationValue(
     Number.isFinite(originalChars.value) &&
     originalChars.value >= 0
     ? {
-      preview: preview.value,
-      originalChars: originalChars.value,
-      legacy,
-    }
+        preview: preview.value,
+        originalChars: originalChars.value,
+        legacy,
+      }
     : undefined;
 }
 
@@ -1966,10 +1986,10 @@ function projectStringInputWithinLimit(
       marker.length >= normalizedMaxChars
         ? sliceWithoutSplittingSurrogates(prefix, 0, normalizedMaxChars)
         : sliceWithoutSplittingSurrogates(
-          prefix,
-          0,
-          normalizedMaxChars - marker.length
-        ) + marker,
+            prefix,
+            0,
+            normalizedMaxChars - marker.length
+          ) + marker,
     changed: true,
   };
 }
@@ -2269,9 +2289,9 @@ function projectToolCallInputsInternal(
       const projected = argsProperty.accessor
         ? { value: ACCESSOR_INPUT_PLACEHOLDER, changed: true }
         : projectToolInputWithinLimit(
-          argsProperty.value,
-          normalizedMaxInputChars
-        );
+            argsProperty.value,
+            normalizedMaxInputChars
+          );
       if (argsProperty.own && !projected.changed) {
         return toolCall;
       }
@@ -2352,9 +2372,9 @@ function projectToolCallInputsInternal(
       projectedAdditionalKwargs = isProxy(aiMessage.additional_kwargs)
         ? { ...additionalKwargsChanges }
         : cloneWithProjectedProperties(
-          aiMessage.additional_kwargs,
-          additionalKwargsChanges
-        );
+            aiMessage.additional_kwargs,
+            additionalKwargsChanges
+          );
     }
 
     let projectedResponseMetadata = aiMessage.response_metadata;
@@ -2372,8 +2392,8 @@ function projectToolCallInputsInternal(
       projectedResponseMetadata = isProxy(aiMessage.response_metadata)
         ? { output }
         : cloneWithProjectedProperties(aiMessage.response_metadata, {
-          output,
-        });
+            output,
+          });
       responseMetadataChanged = true;
     }
 
@@ -2396,10 +2416,10 @@ function projectToolCallInputsInternal(
       streamContent === aiMessage.content
         ? cloneWithProjectedProperties(aiMessage, changes)
         : cloneAIMessageWithProjectedStreamContent(
-          aiMessage,
-          changes,
-          streamContent
-        );
+            aiMessage,
+            changes,
+            streamContent
+          );
     projectedMessages ??= [...messages];
     projectedMessages[i] = projectedMessage;
   }
@@ -2674,8 +2694,8 @@ export function createPruneMessages(factoryParams: PruneMessagesFactoryParams) {
             canonicalMessages[priorWidthLength - 1] !==
               toolExchangeWidthSources[priorWidthLength - 1]
           : toolExchangeWidthSources.some(
-            (source, index) => canonicalMessages[index] !== source
-          ));
+              (source, index) => canonicalMessages[index] !== source
+            ));
     if (widthPrefixChanged) {
       maxToolExchangeWidth = 1;
       toolExchangeWidthThrough = 0;
@@ -2842,9 +2862,9 @@ export function createPruneMessages(factoryParams: PruneMessagesFactoryParams) {
       }
       const legacyFunctionCall = isAssistant
         ? readPropertyWithoutAccessors(
-          message.additional_kwargs,
-          'function_call'
-        )
+            message.additional_kwargs,
+            'function_call'
+          )
         : undefined;
       if (
         legacyFunctionCall?.found === true &&
@@ -3371,7 +3391,9 @@ export function createPruneMessages(factoryParams: PruneMessagesFactoryParams) {
       });
     }
     const rawSpaceBudget =
-      calibrationRatio > 0 ? Math.round(cutBudget / calibrationRatio) : cutBudget;
+      calibrationRatio > 0
+        ? Math.round(cutBudget / calibrationRatio)
+        : cutBudget;
 
     const rawSpaceInstructionTokens =
       calibrationRatio > 0

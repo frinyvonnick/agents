@@ -2,7 +2,7 @@ import { describe, expect, it } from '@jest/globals';
 import { HumanMessage, AIMessage } from '@langchain/core/messages';
 import type { BaseMessage } from '@langchain/core/messages';
 import type * as t from '@/types';
-import { createPruneMessages } from '@/messages/prune';
+import { createPruneMessages, findHeldCutIndex } from '@/messages/prune';
 import { Providers } from '@/common';
 
 const TOKENS_PER_MESSAGE = 100;
@@ -98,5 +98,34 @@ describe('held prune cut', () => {
     const first = prune({ messages });
     messages = grow(messages, 0);
     expect(prune({ messages }).context[0]).not.toBe(first.context[0]);
+  });
+});
+
+describe('findHeldCutIndex', () => {
+  const messages = [{ id: 'a' }, { id: 'b' }, { id: 'c' }, {}];
+
+  it('finds the held message by its id, for the same summary', () => {
+    expect(
+      findHeldCutIndex(messages, { messageId: 'c', summaryVersion: 2 }, 2)
+    ).toBe(2);
+  });
+
+  it('holds nothing for another summary, a missing id or a message of another list', () => {
+    expect(
+      findHeldCutIndex(messages, { messageId: 'c', summaryVersion: 1 }, 2)
+    ).toBeUndefined();
+    expect(
+      findHeldCutIndex(messages, { summaryVersion: 2 }, 2)
+    ).toBeUndefined();
+    expect(
+      findHeldCutIndex(messages, { messageId: 'z', summaryVersion: 2 }, 2)
+    ).toBeUndefined();
+    expect(findHeldCutIndex(messages, undefined, 2)).toBeUndefined();
+  });
+
+  it('holds nothing at the first message: no cut to hold', () => {
+    expect(
+      findHeldCutIndex(messages, { messageId: 'a', summaryVersion: 2 }, 2)
+    ).toBeUndefined();
   });
 });

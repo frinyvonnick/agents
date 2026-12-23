@@ -32,4 +32,40 @@ describe('held prune cut', () => {
       provider.server.close();
     }
   });
+
+  it('never drops a message that fits the budget: the next turn on the same run goes whole', async () => {
+    const provider = await startToolLoopServer(30);
+    try {
+      const history = [
+        ...turns(88, 500),
+        new HumanMessage('question 88 '.padEnd(1_000, 'q')),
+      ];
+      const nextTurn = [
+        ...turns(40, 500),
+        new HumanMessage('question 40 '.padEnd(1_000, 'q')),
+      ];
+      await runCompactingAgent(
+        provider.baseURL,
+        'held-cut-next-turn',
+        history,
+        { parameters: { callbacks: [refuseSummaryBeforeSend] } },
+        nextTurn
+      );
+      const agentRequests = provider.requests.filter(
+        (request) => !request.isSummary
+      );
+      /** The first turn cut its history. */
+      expect(
+        agentRequests.some(
+          (request) => firstNonSystem(request) !== 'question 0 qqq'
+        )
+      ).toBe(true);
+      const last = agentRequests[agentRequests.length - 1];
+      expect(
+        last.messages.filter((message) => message.role !== 'system')
+      ).toHaveLength(nextTurn.length);
+    } finally {
+      provider.server.close();
+    }
+  });
 });
