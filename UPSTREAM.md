@@ -1,0 +1,113 @@
+# UPSTREAM.md — the Snotra fork of `@librechat/agents`
+
+This branch, `snotra`, is `@librechat/agents` with the commits Snotra needs, for the LibreChat
+fork (`frinyvonnick/LibreChat`, branch `snotra`). Nothing goes to npm and no pull request goes to
+upstream (decision of 23/12/2026). The LibreChat fork installs the tarball that the
+`Snotra release` workflow attaches to a GitHub release of this repository.
+
+## 1. Where it starts
+
+- Upstream: `https://github.com/LibreChat-AI/agents`, tag `v4.2.31` (`73234b0c`), the version the
+  LibreChat base `f445c04b7` asks for.
+- Remotes of a working clone: `origin` = upstream, `snotra` = `https://github.com/frinyvonnick/agents.git`.
+
+## 2. How to move to a new upstream version
+
+1. `git fetch origin --tags`, then `git merge v<new>` into `snotra` (one merge, no rebase: the
+   branch is protected against force pushes like the LibreChat fork's).
+2. Each commit of § 3 keeps its scenario: run `npm run typecheck` and the suites of the release
+   workflow. A scenario that upstream now meets on its own (its test is green without our code)
+   lets the commit go: revert it in a commit that says why, and move its section to § 5.
+3. Push `snotra`, then a tag `v<new>-snotra.1`: the workflow tests, builds and releases. In the
+   LibreChat fork, point the root `overrides` entry at the new tarball and refresh the lockfile.
+
+## 3. Added commits
+
+`node scripts/snotra-upstream.mjs` refuses a branch where a commit added since the base is missing
+from this list (commits that touch this file and the check alone are exempt). The release workflow
+runs it.
+
+| Commit | What it does |
+|---|---|
+| `6443c8e7` | The summary request starts with the request before it (unpruned history) |
+| `483ca741` | A token trigger summarizes before any prune |
+| `43049b95` | A long last turn is cut inside when it alone fills the window |
+| `2e4cfde7` | The prune cut is held until the budget is reached again |
+| `6a580655` | Every summary exit without a summary says why at warn |
+| `8a2fc532` | The release workflow attaches the tarball to a GitHub release |
+| `fa83a2c5` | The held cut is held by message id, so another turn's list is never cut by it |
+| `3ca7c33a` | The release workflow pins its actions and checks this list |
+
+## 4. Scenarios, seen from outside
+
+Each scenario drives a real `Run` against a local OpenAI-compatible server
+(`src/specs/helpers/recordingOpenAIServer.ts`) and reads the requests it receives or the agent
+logs. Each one is red on the commit before its own.
+
+### The summary request keeps the request prefix
+
+- Given a history over the pruning budget, with summarization on
+- When the graph asks for a summary
+- Then the summary request starts with the same messages as the agent request before it, and the
+  pruned messages reach the summarizer; when that history cannot fit the summarizer's budget, the
+  pruned window is summarized instead (upstream behaviour)
+
+Commit: `6443c8e7` — Test: `src/specs/summarization-prefix.test.ts` (« starts the summarization
+request with the messages of the request before it ») ; `src/summarization/__tests__/input.test.ts`
+
+### A token trigger summarizes before any prune
+
+- Given `summarization.trigger` of type `token_ratio` or `remaining_tokens`, below the pruning budget
+- When a tool loop grows the conversation past the trigger
+- Then a summary is requested before any request is pruned, from the prefix of the request before it
+
+Commit: `483ca741` — Test: `src/specs/compaction-preventive.test.ts` ;
+`src/summarization/__tests__/trigger.test.ts`
+
+### A long last turn is cut inside
+
+- Given a conversation whose last turn (hundreds of tool calls) alone exceeds the recent window
+- When the graph summarizes
+- Then the old tool calls of that turn go into the summary; the request after it no longer carries
+  them
+
+Commit: `43049b95` — Test: `src/specs/compaction-long-turn.test.ts` ;
+`src/messages/__tests__/recency.test.ts`
+
+### The prune cut holds until the budget
+
+- Given a summarizing agent whose every summary fails, over its pruning budget
+- When it keeps calling tools
+- Then every request after the first cut starts at the same message (cut down to
+  `summarization.pruneFloorRatio`, default 0.6 of the budget), until the budget is reached again
+- And a second, shorter turn on the same run that fits the budget goes whole: the cut is held by
+  the id of its first kept message, found again only in a list that holds it
+
+Commit: `2e4cfde7`, `fa83a2c5` — Test: `src/specs/compaction-held-cut.test.ts` (« keeps the cut
+still when the summary fails » ; « never drops a message that fits the budget: the next turn on the
+same run goes whole ») ; `src/messages/__tests__/heldCut.test.ts`
+
+### Every summary exit without a summary says why
+
+- Given summaries that fail, or a recent window that retains everything
+- When the graph keeps the history without a summary
+- Then it logs at `warn` with an `errorCode` (`exhausted`, `nothing_to_summarize`,
+  `instructions_exceed_budget`, `empty_output`, or the provider error)
+
+Commit: `6a580655` — Test: `src/specs/compaction-exit-logs.test.ts`
+
+### The release
+
+- Given a tag `v<package version>-snotra.<n>` on a commit of `snotra`
+- When it is pushed
+- Then the workflow checks the tag, this list, the types and the suites above, builds, and attaches
+  `librechat-agents-<version>.tgz` to a release whose notes give its `sha512` integrity; a tag
+  whose base differs from `package.json`, or outside `snotra`, fails
+
+Commit: `8a2fc532`, `3ca7c33a` — Test: none outside the run itself (seen in its first release)
+
+## 5. Commits that left
+
+None yet. The LibreChat fork's postinstall patch had one more point, `summary-input-fit` (let the
+summarizer drop some pruned messages when the whole history cannot fit): this fork falls back to
+the pruned window instead, as upstream does, so it was not carried over (23/12/2026).
