@@ -23,6 +23,9 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           fetch-depth: 0
+          # Nothing is pushed by git: the write token stays out of .git/config, where the
+          # install scripts of `npm ci` could read it. `gh` gets it at the last step only.
+          persist-credentials: false
 
       - name: Use Node.js
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
@@ -45,9 +48,12 @@ jobs:
             exit 1
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "base=$BASE" >> "$GITHUB_OUTPUT"
 
       - name: Check UPSTREAM.md lists every added commit
-        run: node scripts/snotra-upstream.mjs
+        # Counted from the upstream version of the tag: after a merge of a newer upstream
+        # version, its commits are not the fork's.
+        run: node scripts/snotra-upstream.mjs "v${{ steps.version.outputs.base }}"
 
       - name: Install dependencies
         run: npm ci
