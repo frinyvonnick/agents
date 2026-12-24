@@ -154,6 +154,7 @@ import {
   DEFAULT_SUBAGENT_MAX_TURNS,
   SUBAGENT_RECURSION_MULTIPLIER,
 } from './runtimeLimits';
+import { startFinalAnswerClock } from '@/snotra/finalAnswerAtLimit';
 import {
   ContentTypes,
   Constants,
@@ -3246,6 +3247,8 @@ export class SubagentExecutor {
       });
     }
     childGraph ??= this.createChildGraph(childGraphInput);
+    /** Fork (snotra) final-answer-at-limit: see `@/snotra/finalAnswerAtLimit`. */
+    startFinalAnswerClock(childGraph, config.timeLimitMs);
     if (isBackgroundDenyMode(this.humanInTheLoop)) {
       childGraph.humanInTheLoop = this.humanInTheLoop;
       childGraph.eagerEventToolExecution = undefined;

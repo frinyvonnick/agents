@@ -61,8 +61,8 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
-      - name: Test the summarization and pruning suites
-        run: npx jest src/graphs src/summarization src/messages src/specs/summar src/specs/prune src/specs/compaction
+      - name: Test the summarization, pruning and final-answer suites
+        run: npx jest src/graphs src/summarization src/messages src/specs/summar src/specs/prune src/specs/compaction src/specs/final-answer-at-limit src/snotra
         env:
           NODE_OPTIONS: --experimental-vm-modules
 

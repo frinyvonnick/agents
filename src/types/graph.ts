@@ -1,6 +1,7 @@
 import type { ProviderTextProtection } from '@/protection/providerText';
 import type { ToolResultProtection } from '@/protection/toolResult';
 import type { AttachmentResolver } from './attachments';
+import type { FinalAnswerAtLimit } from '@/snotra/finalAnswerAtLimit';
 // src/types/graph.ts
 import type {
   BaseMessage,
@@ -655,6 +656,8 @@ export type SubagentAgentInputsResolver = (
 interface SubagentConfigBase extends SubagentDescriptor {
   /** Max AGENT→TOOLS cycles before forced stop (default: 25). */
   maxTurns?: number;
+  /** Fork (snotra): past this many milliseconds, the child's next model call goes out without tools. */
+  timeLimitMs?: number;
   /** Allow this subagent to spawn its own subagents (default: false). */
   allowNested?: boolean;
 }
@@ -1191,6 +1194,8 @@ interface AgentInputFields {
   initialSummary?: { text: string; tokenCount: number };
   contextPruningConfig?: ContextPruningConfig;
   maxToolResultChars?: number;
+  /** Fork (snotra): the last model call of a run goes out without tools. See `@/snotra/finalAnswerAtLimit`. */
+  finalAnswerAtLimit?: FinalAnswerAtLimit;
   /** Pre-computed tool schema token count (from cache). Skips recalculation when provided. */
   toolSchemaTokens?: number;
   /** Subagent configurations for hierarchical delegation. Each defines a child agent type. */

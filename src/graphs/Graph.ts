@@ -239,6 +239,14 @@ import { createFakeStreamingLLM } from '@/llm/fake';
 import { handoffStateAnnotation } from './handoff';
 import { resolveMaxSeals } from '@/llm/preempt';
 import { initializeModel } from '@/llm/init';
+import {
+  withToolDeadline,
+  resetFinalAnswerTurn,
+  withFinalAnswerDeadline,
+  dropFinalAnswerToolCalls,
+  rememberFinalAnswerAtLimit,
+  resolveFinalAnswerInstruction,
+} from '@/snotra/finalAnswerAtLimit';
 import { HandlerRegistry } from '@/events';
 import { ChatOpenAI } from '@/llm/openai';
 import { executeHooks } from '@/hooks';
@@ -1785,6 +1793,7 @@ export class StandardGraph extends Graph<t.BaseGraphState, t.GraphNode> {
         indexTokenCountMap,
         toolExecution
       );
+      rememberFinalAnswerAtLimit(agentContext, agentConfig.finalAnswerAtLimit);
       if (agentConfig.summarizeOnly === true) {
         this.summarizeOnlyAgentId ??= agentContext.agentId;
       }
@@ -1848,6 +1857,7 @@ export class StandardGraph extends Graph<t.BaseGraphState, t.GraphNode> {
   /* Init */
 
   resetValues(keepContent?: boolean, checkpointScope?: string): void {
+    resetFinalAnswerTurn(this);
     this.queuedCompactionClaimed = false;
     this.queuedCompactionSummaryRestored = false;
     this.queuedCompactionDeferredCount = null;
@@ -3697,6 +3707,12 @@ export class StandardGraph extends Graph<t.BaseGraphState, t.GraphNode> {
       if (!config) {
         throw new Error('No config provided');
       }
+      /** Fork (snotra) final-answer-at-limit: see `@/snotra/finalAnswerAtLimit`. */
+      const finalAnswerInstruction = resolveFinalAnswerInstruction(
+        this,
+        agentContext,
+        config
+      );
 
       /**
        * A `PreemptBoundary` hook halted this run and the sealed commit is
@@ -4041,7 +4057,16 @@ export class StandardGraph extends Graph<t.BaseGraphState, t.GraphNode> {
        * returns above without one, and must not fail on a primary model
        * it never invokes.
        */
-      const toolsForBinding = this.getPreparedToolsForBinding(agentContext);
+      if (finalAnswerInstruction != null) {
+        messagesToUse = [
+          ...messagesToUse,
+          new HumanMessage(finalAnswerInstruction),
+        ];
+      }
+      const toolsForBinding =
+        finalAnswerInstruction == null
+          ? this.getPreparedToolsForBinding(agentContext)
+          : undefined;
 
       let model =
         this.overrideModel ??
@@ -5112,7 +5137,10 @@ export class StandardGraph extends Graph<t.BaseGraphState, t.GraphNode> {
             () =>
               tryFallbackProviders({
                 fallbacks,
-                tools: agentContext.tools,
+                tools:
+                  finalAnswerInstruction == null
+                    ? agentContext.tools
+                    : undefined,
                 messages: fallbackBaseMessages,
                 config: invokeConfig,
                 primaryError,
@@ -5369,6 +5397,9 @@ export class StandardGraph extends Graph<t.BaseGraphState, t.GraphNode> {
        * toolCallStepIds.has makes this safe when attemptInvoke already
        * handled everything — both paths become no-ops.
        */
+      if (finalAnswerInstruction != null) {
+        result.messages = result.messages?.map(dropFinalAnswerToolCalls);
+      }
       const responseMessage = result.messages?.[0];
       /**
        * Provenance for the handoff-cue gate: recorded at the node, where the
@@ -6067,7 +6098,8 @@ export class StandardGraph extends Graph<t.BaseGraphState, t.GraphNode> {
     const agentNode = `${AGENT}${agentId}` as const;
     const toolNode = `${TOOLS}${agentId}` as const;
     const summarizeNode = `${SUMMARIZE}${agentId}` as const;
-    const callModel = this.createCallModel(agentId);
+    /** Fork (snotra) final-answer-at-limit: see `@/snotra/finalAnswerAtLimit`. */
+    const callModel = withFinalAnswerDeadline(this, this.createCallModel(agentId));
     const callTools = this.initializeTools({
       currentTools: agentContext.tools,
       currentToolMap: agentContext.toolMap,
@@ -6303,7 +6335,7 @@ export class StandardGraph extends Graph<t.BaseGraphState, t.GraphNode> {
       .addNode(agentNode, (state, config) =>
         invokeWithRunStepState(state, config, () => invokeModel(state, config))
       )
-      .addNode(toolNode, callTools)
+      .addNode(toolNode, withToolDeadline(this, callTools))
       .addNode(summarizeNode, summarize)
       .addEdge(START, agentNode)
       .addConditionalEdges(agentNode, routeMessage)

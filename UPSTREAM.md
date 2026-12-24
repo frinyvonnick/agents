@@ -42,9 +42,10 @@ runs it.
 
 ## 4. Scenarios, seen from outside
 
-Each scenario drives a real `Run` against a local OpenAI-compatible server
-(`src/specs/helpers/recordingOpenAIServer.ts`) and reads the requests it receives or the agent
-logs. Each one is red on the commit before its own.
+Each scenario drives a real `Run` against a local OpenAI-compatible server and reads the requests
+it receives or the agent logs: the compaction scenarios use
+`src/specs/helpers/recordingOpenAIServer.ts`, the final-answer scenario a scripted server of its
+own that also records the `tools` field. Each one is red on the commit before its own.
 
 ### The summary request keeps the request prefix
 
@@ -97,6 +98,34 @@ same run goes whole ») ; `src/messages/__tests__/heldCut.test.ts`
   `instructions_exceed_budget`, `empty_output`, or the provider error)
 
 Commit: `6a580655` — Test: `src/specs/compaction-exit-logs.test.ts`
+
+### An agent at the end of its budget answers instead of failing
+
+- Given an agent with `finalAnswerAtLimit` set, whose model keeps calling tools
+- When its next model call leaves no room for another tool round under the run's `recursionLimit`
+- Then that call goes out without tools, its last message is the closing instruction (« answer now
+  with what you have, say what is missing »), and the run ends on the model's text instead of
+  `Recursion limit of N reached`; a subagent hands that text to its parent in place of
+  `Subagent error: Recursion limit…`
+- And a tool call the model still returns on that call is dropped, its text kept (with no text, a
+  sentence says there is no final answer); a raw `<tool_call>` written as text stays text and runs
+  nothing
+- And a subagent whose config sets `timeLimitMs` (a positive whole number, anything else is
+  refused with an error) stops a generation or a tool still running at the deadline, then makes
+  the same tool-less call; the deadline restarts at each turn of a background task, and the wait
+  for a human approval counts toward it
+- And without either setting the run fails at the limit as upstream does
+
+Commit: to fill in at commit time — Test: `src/specs/final-answer-at-limit.test.ts` ;
+`src/snotra/finalAnswerAtLimit.test.ts`
+
+Known limits: the step count starts at the graph's first model call of the turn; it does not see
+the steps a background subagent keeps for its seals (`MAX_BACKGROUND_SUBAGENT_SEALS`, added to the
+limit), nor the share of each member of a multi-agent graph, which is counted against the whole
+graph's limit. A stray tool call already streamed to the host shows there as a call without
+result, and a host that runs tools while the stream arrives may have run it. A tool the deadline
+stops keeps running in the background if it ignores the signal; its result is dropped. The final
+call itself has no time bound.
 
 ### The release
 
