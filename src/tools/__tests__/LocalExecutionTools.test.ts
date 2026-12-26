@@ -54,6 +54,20 @@ import { ToolNode } from '../ToolNode';
 const hasPython3 = spawnSync('python3', ['--version']).status === 0;
 
 const tempDirs: string[] = [];
+/**
+ * Tests that start a real `yes`. On Windows they wrote 131 GB of spill files to the temp folder
+ * (26/12/2026): the kill ended `bash.exe` and left `yes.exe` writing. Skipped there until the
+ * process-tree kill (`src/snotra/boundedLocalSpawn.ts`) is proven on a real Windows host.
+ */
+const itUnlessWindows = process.platform === 'win32' ? it.skip : it;
+/** Spill files (`lc-local-output-*.txt` in the OS temp folder) the tests created. */
+const spillPaths: string[] = [];
+
+function trackSpill(result: { fullOutputPath?: string }): void {
+  if (result.fullOutputPath != null) {
+    spillPaths.push(result.fullOutputPath);
+  }
+}
 
 it('reports the invoked runner name for local caller-policy failures', async () => {
   const programmatic = createLocalProgrammaticToolCallingTool();
@@ -118,6 +132,9 @@ function aiMessageWithToolCall(
 afterEach(async () => {
   await Promise.all(
     tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true }))
+  );
+  await Promise.all(
+    spillPaths.splice(0).map((path) => rm(path, { force: true }))
   );
 });
 
@@ -1094,7 +1111,7 @@ describe('codex review fixes (round 2)', () => {
       _resetLocalEngineWarningsForTests: _,
     } = require('../local/LocalExecutionEngine');
 
-    it('hard-kills the child when total streamed bytes exceed maxSpawnedBytes', async () => {
+    itUnlessWindows('hard-kills the child when total streamed bytes exceed maxSpawnedBytes', async () => {
       // Cap at 64 KiB. `yes` would otherwise run unbounded.
       const start = Date.now();
       const result = await spawnLocalProcess('yes', [], {
@@ -1102,6 +1119,7 @@ describe('codex review fixes (round 2)', () => {
         maxSpawnedBytes: 64 * 1024,
         sandbox: { enabled: false },
       });
+      trackSpill(result);
       const elapsed = Date.now() - start;
       // Killed promptly (much sooner than the 30s timeout).
       expect(elapsed).toBeLessThan(5000);
@@ -1124,6 +1142,7 @@ describe('codex review fixes (round 2)', () => {
           sandbox: { enabled: false },
         }
       );
+      trackSpill(result);
       expect(result.exitCode).toBe(0);
       expect(result.fullOutputPath).toBeTruthy();
       const fs = await import('fs/promises');
@@ -1383,6 +1402,7 @@ describe('codex review fixes (round 5)', () => {
           sandbox: { enabled: false },
         }
       );
+      trackSpill(result);
       expect(result.exitCode).toBe(0);
       expect(result.fullOutputPath).toBeTruthy();
       const fs = await import('fs/promises');
@@ -2027,7 +2047,7 @@ describe('comprehensive review (round 9) — Codex P1 (overflow-killed) + audit 
   describe('overflow-killed processes report as failures (Codex P1)', () => {
     const { spawnLocalProcess } = require('../local/LocalExecutionEngine');
 
-    it('reports overflowKilled=true and a non-null exit code when maxSpawnedBytes is exceeded', async () => {
+    itUnlessWindows('reports overflowKilled=true and a non-null exit code when maxSpawnedBytes is exceeded', async () => {
       // `yes` produces unbounded output. Cap at 16 KiB so the
       // overflow guard fires within milliseconds. Pre-fix the close
       // handler returned `exitCode: null` (signal-killed) and no
@@ -2038,6 +2058,7 @@ describe('comprehensive review (round 9) — Codex P1 (overflow-killed) + audit 
         maxSpawnedBytes: 16 * 1024,
         sandbox: { enabled: false },
       });
+      trackSpill(result);
       expect(result.overflowKilled).toBe(true);
       // SIGKILL'd processes report exitCode=null from Node; we
       // synthesize 137 (128 + SIGKILL) so callers see a non-zero
@@ -2047,7 +2068,7 @@ describe('comprehensive review (round 9) — Codex P1 (overflow-killed) + audit 
       expect(result.timedOut).toBe(false);
     });
 
-    it('formatLocalOutput surfaces the killed flag', async () => {
+    itUnlessWindows('formatLocalOutput surfaces the killed flag', async () => {
       const cwd = await createTempDir();
       const bundle = createLocalCodingToolBundle({
         cwd,

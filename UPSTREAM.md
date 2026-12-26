@@ -41,6 +41,7 @@ runs it.
 | `ac1fdf3a` | Two submodule links from upstream v3.7.17, without `.gitmodules`, leave the index: the checkout of the release no longer fails on them |
 | `30358783` | An agent at the end of its steps (`finalAnswerAtLimit`), or a subagent past its `timeLimitMs`, makes a last model call without tools and answers instead of failing |
 | `0a4dce5e` | A PreToolUse hook that throws or runs past its timeout denies the call it was asked about, instead of leaving it to the other hooks |
+| _(to fill at commit)_ | A killed local process keeps nothing past `maxSpawnedBytes` and ends the call even when a descendant holds its pipes; on Windows the kill takes the whole process tree |
 
 ## 4. Scenarios, seen from outside
 
@@ -159,6 +160,44 @@ run and adds nothing). The LibreChat fork compiles its approval hook matchers it
 that does not compile there denies every tool: decided as the safe choice, since nobody can tell
 which tools it guarded. A failing `SubagentStart` hook keeps upstream behaviour outside background
 deny mode.
+
+### A killed local process stays bounded
+
+- Given a local tool command that floods its output (`yes`) or runs past `timeoutMs`
+- When the engine kills it
+- Then nothing more is kept or written to the spill file (`lc-local-output-*.txt` in the OS temp
+  folder), which never holds more than `maxSpawnedBytes` plus its headers; upstream kept reading
+  after the kill and spilled every later chunk, without limit (140 GB written by one upstream test
+  on Windows, 26/12/2026)
+- And the call ends at the child's `exit` (after `KILLED_CHILD_DRAIN_MS`), or that long after the
+  escalation SIGKILL, without waiting for `close`: its pipes are destroyed, so a descendant that
+  holds them (Windows: `child.kill` ends `bash.exe`, not the `yes.exe` it started) no longer keeps
+  the call open forever; a child never seen dead is reported as killed by `SIGKILL` (code 137)
+- And on Windows the kill runs `%SystemRoot%\System32\taskkill.exe /PID <pid> /T /F` (plain
+  `taskkill` without `SystemRoot`), arguments as an array, bounded by `TASKKILL_TIMEOUT_MS`; when
+  it fails, a warning says so and `child.kill` ends the shell alone; a shell that has already
+  exited gets no taskkill, since its pid may belong to another process by then
+
+Commit: _(to fill at commit)_ — Test: `src/snotra/boundedLocalSpawn.test.ts` (« ends the call when
+the killed child exits but its pipes never close » ; « writes nothing past the cap once the child is
+killed » ; « ends at the end of the kill escalation when the child ignores every signal » ;
+« reports the signal of a child that dies of the escalation SIGKILL » ; « kills the whole process
+tree with taskkill /T, by its absolute path and with a timeout » ; « never runs taskkill for a shell
+that has already exited… » ; « says taskkill failed, then kills the shell alone » ; « reports the SIGTERM it sent when its
+taskkill ends the tree » ; « reports the SIGKILL it sent when the escalation taskkill ends the
+tree »), driven by a fake child given through
+`exec.spawn`, no real process; the upstream tests that spill now remove their file, and the three
+that start a real `yes` (`src/tools/__tests__/LocalExecutionTools.test.ts`) are skipped on Windows
+until the tree kill is proven on a real Windows host
+
+Known limits: a child that exits on its own before the kill (a command that left a background
+process behind) still waits for `close` until `timeoutMs`; on Windows no taskkill runs for the
+dead shell, so the orphan keeps running, but its pipes are destroyed and the call ends after the
+escalation. After a kill on `timeoutMs`, output is still kept for the escalation and the drain
+(about 2.2 s), within `maxSpawnedBytes`. On Windows a tree ended by our taskkill /F exits with code 1
+and no signal; it is reported as killed by the signal that taskkill stood for (`SIGTERM`, then
+`SIGKILL` for the escalation), as Node reported a `child.kill`. The real taskkill on a real `bash.exe` → `yes.exe` tree is not proven yet: only the fake child
+covers it.
 
 ### The release
 

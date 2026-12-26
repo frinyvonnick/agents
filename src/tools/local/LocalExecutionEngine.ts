@@ -9,6 +9,12 @@ import type { WorkspaceFS } from './workspaceFS';
 import type * as t from '@/types';
 import { nodeWorkspaceFS, realpathOfPathOrAncestor } from './workspaceFS';
 import { runBashAstChecks, bashAstFindingsToErrors } from './bashAst';
+import {
+  KILLED_CHILD_DRAIN_MS,
+  killWindowsProcessTree,
+  releaseChildPipes,
+  reportWindowsTreeKill,
+} from '@/snotra/boundedLocalSpawn';
 
 const DEFAULT_TIMEOUT_MS = 60000;
 const DEFAULT_MAX_OUTPUT_CHARS = 200000;
@@ -838,17 +844,14 @@ export async function spawnLocalProcess(
     };
 
     const handleChunk = (buf: Buffer, kind: 'stdout' | 'stderr'): void => {
+      if (overflowKilled || settled) return;
       totalSpawnedBytes += buf.length;
       // hardKillBytes <= 0 means "no cap" per the public config contract
       // (see LocalExecutionConfig.maxSpawnedBytes). Skip the kill check
       // entirely in that case so a single byte doesn't terminate the run.
-      if (
-        hardKillBytes > 0 &&
-        totalSpawnedBytes > hardKillBytes &&
-        !overflowKilled
-      ) {
+      if (hardKillBytes > 0 && totalSpawnedBytes > hardKillBytes) {
         overflowKilled = true;
-        killProcessTree(child);
+        killProcessTree(child, endWithoutClose);
         return;
       }
       const current = kind === 'stdout' ? stdout : stderr;
@@ -912,7 +915,7 @@ export async function spawnLocalProcess(
     if (timeoutMs > 0) {
       timeout = setTimeout(() => {
         timedOut = true;
-        killProcessTree(child);
+        killProcessTree(child, endWithoutClose);
       }, timeoutMs);
     }
 
@@ -926,7 +929,15 @@ export async function spawnLocalProcess(
 
     child.on('error', fail);
 
-    child.on('close', (exitCode, signal) => {
+    const settleFromExit = (
+      reportedExitCode: number | null,
+      reportedSignal: NodeJS.Signals | null
+    ): void => {
+      const [exitCode, signal] = reportWindowsTreeKill(
+        child,
+        reportedExitCode,
+        reportedSignal
+      );
       // Synthesize a non-zero exit code whenever the process exited
       // by signal — Node reports `exitCode: null` in that case and
       // the formatter only prints non-null exit codes, so signal
@@ -951,7 +962,27 @@ export async function spawnLocalProcess(
         ...(overflowKilled ? { overflowKilled: true } : {}),
         ...(signal != null ? { signal } : {}),
       });
+    };
+
+    // A killed child ends the call without waiting for `close`, which a descendant holding the
+    // pipe can delay forever (`src/snotra/boundedLocalSpawn.ts`).
+    // A child never seen dead after the escalation is reported as killed by `assumedSignal`.
+    const endWithoutClose = (assumedSignal?: NodeJS.Signals): void => {
+      if (settled) return;
+      releaseChildPipes(child);
+      const signal =
+        child.signalCode ??
+        (child.exitCode == null ? (assumedSignal ?? null) : null);
+      settleFromExit(child.exitCode, signal);
+    };
+
+    child.on('exit', () => {
+      if (overflowKilled || timedOut) {
+        setTimeout(endWithoutClose, KILLED_CHILD_DRAIN_MS).unref();
+      }
     });
+
+    child.on('close', settleFromExit);
   });
 }
 
@@ -1299,7 +1330,7 @@ function sigterm(child: ChildProcess): void {
   }
   try {
     if (process.platform === 'win32') {
-      child.kill('SIGTERM');
+      killWindowsProcessTree(child, 'SIGTERM', () => child.kill('SIGTERM'));
       return;
     }
     process.kill(-child.pid, 'SIGTERM');
@@ -1316,7 +1347,7 @@ function sigkill(child: ChildProcess): void {
   }
   try {
     if (process.platform === 'win32') {
-      child.kill('SIGKILL');
+      killWindowsProcessTree(child, 'SIGKILL', () => child.kill('SIGKILL'));
       return;
     }
     process.kill(-child.pid, 'SIGKILL');
@@ -1329,12 +1360,19 @@ function sigkill(child: ChildProcess): void {
   }
 }
 
-function killProcessTree(child: ChildProcess): void {
+function killProcessTree(
+  child: ChildProcess,
+  endWithoutClose: (assumedSignal?: NodeJS.Signals) => void
+): void {
   sigterm(child);
   // Escalate to SIGKILL if the child is still alive after the grace
   // window. Use unref() so the timer doesn't keep the Node process
   // alive past the parent's natural exit.
-  const escalation = setTimeout(() => sigkill(child), SIGKILL_ESCALATION_MS);
+  // The child's own `exit` settles with its real signal; this drain is the backstop.
+  const escalation = setTimeout(() => {
+    sigkill(child);
+    setTimeout(() => endWithoutClose('SIGKILL'), KILLED_CHILD_DRAIN_MS).unref();
+  }, SIGKILL_ESCALATION_MS);
   escalation.unref();
   child.once('close', () => clearTimeout(escalation));
 }
