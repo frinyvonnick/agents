@@ -41,7 +41,7 @@ runs it.
 | `ac1fdf3a` | Two submodule links from upstream v3.7.17, without `.gitmodules`, leave the index: the checkout of the release no longer fails on them |
 | `30358783` | An agent at the end of its steps (`finalAnswerAtLimit`), or a subagent past its `timeLimitMs`, makes a last model call without tools and answers instead of failing |
 | `0a4dce5e` | A PreToolUse hook that throws or runs past its timeout denies the call it was asked about, instead of leaving it to the other hooks |
-| _(to fill at commit)_ | A killed local process keeps nothing past `maxSpawnedBytes` and ends the call even when a descendant holds its pipes; on Windows the kill takes the whole process tree |
+| `4dd795a8` | A killed local process keeps nothing past `maxSpawnedBytes` and ends the call even when a descendant holds its pipes; on Windows the kill takes the whole process tree |
 
 ## 4. Scenarios, seen from outside
 
@@ -178,7 +178,7 @@ deny mode.
   it fails, a warning says so and `child.kill` ends the shell alone; a shell that has already
   exited gets no taskkill, since its pid may belong to another process by then
 
-Commit: _(to fill at commit)_ — Test: `src/snotra/boundedLocalSpawn.test.ts` (« ends the call when
+Commit: `4dd795a8` — Test: `src/snotra/boundedLocalSpawn.test.ts` (« ends the call when
 the killed child exits but its pipes never close » ; « writes nothing past the cap once the child is
 killed » ; « ends at the end of the kill escalation when the child ignores every signal » ;
 « reports the signal of a child that dies of the escalation SIGKILL » ; « kills the whole process
