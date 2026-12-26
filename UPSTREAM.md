@@ -40,7 +40,7 @@ runs it.
 | `1f18554b` | The release check counts from the tag's upstream version; the write token stays out of git |
 | `ac1fdf3a` | Two submodule links from upstream v3.7.17, without `.gitmodules`, leave the index: the checkout of the release no longer fails on them |
 | `30358783` | An agent at the end of its steps (`finalAnswerAtLimit`), or a subagent past its `timeLimitMs`, makes a last model call without tools and answers instead of failing |
-| _(to fill at commit)_ | A PreToolUse hook that throws or runs past its timeout denies the call it was asked about, instead of leaving it to the other hooks |
+| `0a4dce5e` | A PreToolUse hook that throws or runs past its timeout denies the call it was asked about, instead of leaving it to the other hooks |
 
 ## 4. Scenarios, seen from outside
 
@@ -148,7 +148,7 @@ Intended behaviour change: every PreToolUse hook that fails now blocks the tool 
 only the host's approval hooks (the static policy hook, a session review, a code-environment hook
 of the LibreChat fork too). A hook that must not gate a call has to return `{}` rather than throw.
 
-Commit: _(to fill at commit)_ — Test: `src/snotra/preToolUseFailClosed.test.ts` (« denies the call
+Commit: `0a4dce5e` — Test: `src/snotra/preToolUseFailClosed.test.ts` (« denies the call
 when the hook throws » ; « … runs past its timeout » ; « denies an event-driven call when the hooks
 cannot be evaluated » ; « denies a direct in-process call … » ; « denies a code-execution tool call
 … ») ; `src/hooks/__tests__/toolHooks.test.ts` (« a hook error denies the call — the tool does not
