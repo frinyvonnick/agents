@@ -156,6 +156,10 @@ import { Constants, GraphEvents, CODE_EXECUTION_TOOLS } from '@/common';
 import { ProviderTextProtectionError } from '@/protection/providerText';
 import { PreparedSubagentError } from '@/tools/preparedSubagents';
 import { attachRunStepResumeState } from '@/tools/runStepResume';
+import {
+  preToolUseFailureResult,
+  directPreToolUseFailureResult,
+} from '@/snotra/preToolUseFailClosed';
 import { isBackgroundDenyMode } from '@/types/hitl';
 import { hasInputFile } from '@/utils/toolFile';
 import { isPauseTurn } from '@/llm/truncation';
@@ -2828,6 +2832,7 @@ export class ToolNode<T = any> extends RunnableCallable<T, T> {
         templateArgs !== resolvedArgs && hasReferencePlaceholder(templateArgs)
           ? serializeForComparison(resolvedArgs)
           : undefined;
+      // Fork snotra: never undefined since the catch denies; the null checks below are upstream's.
       const preResult: AggregatedHookResult | undefined =
         hookRegistry == null
           ? {
@@ -2854,22 +2859,11 @@ export class ToolNode<T = any> extends RunnableCallable<T, T> {
             matchQuery: call.name,
             onceReplayKey: approvalReplayKey,
             onceReplaySessionId: approvalReplaySessionId,
-          }).catch((): AggregatedHookResult | undefined =>
-            approvalReviewEvidence == null &&
-              !isBackgroundDenyMode(this.humanInTheLoop)
-              ? undefined
-              : {
-                decision: 'deny',
-                reason: isBackgroundDenyMode(this.humanInTheLoop)
-                  ? 'Approval policy could not be evaluated'
-                  : 'Approval policy could not be evaluated on resume',
-                ...(isBackgroundDenyMode(this.humanInTheLoop)
-                  ? { hasHookFailures: true }
-                  : {}),
-                additionalContexts: [],
-                injectedMessages: [],
-                errors: [],
-              }
+          }).catch((): AggregatedHookResult =>
+            directPreToolUseFailureResult(
+              approvalReviewEvidence != null,
+              this.humanInTheLoop
+            )
           );
 
       if (
@@ -4097,10 +4091,7 @@ export class ToolNode<T = any> extends RunnableCallable<T, T> {
                 onceReplayKey: approvalReplayKey,
                 onceReplaySessionId: approvalReplaySessionId,
               }).catch(
-                (): AggregatedHookResult =>
-                  isBackgroundDenyMode(this.humanInTheLoop)
-                    ? { ...HOOK_FALLBACK, hasHookFailures: true }
-                    : HOOK_FALLBACK
+                (): AggregatedHookResult => preToolUseFailureResult()
               );
             })
           );

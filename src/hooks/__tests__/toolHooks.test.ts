@@ -313,7 +313,7 @@ describe('Tool-level hook integration (event-driven mode)', () => {
       expect(receivedArgs).toEqual({ text: 'sanitized' });
     });
 
-    it('hook errors are non-fatal — tool still executes', async () => {
+    it('a hook error denies the call — the tool does not execute', async () => {
       const registry = new HookRegistry();
       let toolExecuted = false;
       const throwingHook: HookCallback<
@@ -344,7 +344,7 @@ describe('Tool-level hook integration (event-driven mode)', () => {
         callerConfig
       );
 
-      expect(toolExecuted).toBe(true);
+      expect(toolExecuted).toBe(false);
     });
   });
 

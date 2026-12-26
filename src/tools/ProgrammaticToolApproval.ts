@@ -1,5 +1,6 @@
 import type * as t from '@/types';
 import { executeHooks } from '@/hooks';
+import { preToolUseFailureResult } from '@/snotra/preToolUseFailClosed';
 
 /**
  * Run the host's `PreToolUse` hook chain for an inner tool call.
@@ -39,7 +40,8 @@ export async function applyPreToolUseHooksForBridge(
     },
     sessionId: hookContext.runId,
     matchQuery: toolName,
-  }).catch(() => undefined);
+  }).catch(() => preToolUseFailureResult());
+  // Fork snotra: `result` is never null since the catch denies; the null checks below are upstream's.
   if (
     hookContext.failClosedOnHookError === true &&
     (result == null || result.hasHookFailures === true)

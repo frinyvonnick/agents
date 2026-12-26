@@ -40,6 +40,7 @@ runs it.
 | `1f18554b` | The release check counts from the tag's upstream version; the write token stays out of git |
 | `ac1fdf3a` | Two submodule links from upstream v3.7.17, without `.gitmodules`, leave the index: the checkout of the release no longer fails on them |
 | `30358783` | An agent at the end of its steps (`finalAnswerAtLimit`), or a subagent past its `timeLimitMs`, makes a last model call without tools and answers instead of failing |
+| _(to fill at commit)_ | A PreToolUse hook that throws or runs past its timeout denies the call it was asked about, instead of leaving it to the other hooks |
 
 ## 4. Scenarios, seen from outside
 
@@ -127,6 +128,37 @@ graph's limit. A stray tool call already streamed to the host shows there as a c
 result, and a host that runs tools while the stream arrives may have run it. A tool the deadline
 stops keeps running in the background if it ignores the signal; its result is dropped. The final
 call itself has no time bound.
+
+### A PreToolUse hook that fails denies the call
+
+- Given a PreToolUse hook (a host approval gate) that throws, or runs past its timeout
+  (`DEFAULT_HOOK_TIMEOUT_MS` or the matcher's `timeout`)
+- When the agent calls a tool its matcher covers
+- Then the tool does not run and the model reads `Blocked: Approval policy could not be
+  evaluated`, in every approval mode; upstream folded the failure into `hasHookFailures` only, so
+  the call ran on the other hooks' decision (a `bypass` policy let it through) unless the run was a
+  background subagent in deny mode
+- And the same refusal comes when the hook chain itself cannot be evaluated (the evaluation
+  rejects before any hook answers), on the direct in-process path, on the event-driven path and on
+  the code-execution bridge
+- And a hook that abstains (`{}`) still lets the call run; a failing hook of another event
+  (`RunStart`, `PostToolUse`…) still adds no decision
+
+Intended behaviour change: every PreToolUse hook that fails now blocks the tool it judges, not
+only the host's approval hooks (the static policy hook, a session review, a code-environment hook
+of the LibreChat fork too). A hook that must not gate a call has to return `{}` rather than throw.
+
+Commit: _(to fill at commit)_ — Test: `src/snotra/preToolUseFailClosed.test.ts` (« denies the call
+when the hook throws » ; « … runs past its timeout » ; « denies an event-driven call when the hooks
+cannot be evaluated » ; « denies a direct in-process call … » ; « denies a code-execution tool call
+… ») ; `src/hooks/__tests__/toolHooks.test.ts` (« a hook error denies the call — the tool does not
+execute »)
+
+Known limits: a matcher whose `pattern` does not compile is still skipped here (the hook does not
+run and adds nothing). The LibreChat fork compiles its approval hook matchers itself, and a matcher
+that does not compile there denies every tool: decided as the safe choice, since nobody can tell
+which tools it guarded. A failing `SubagentStart` hook keeps upstream behaviour outside background
+deny mode.
 
 ### The release
 

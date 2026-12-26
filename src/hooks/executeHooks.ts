@@ -12,6 +12,7 @@ import type {
   AggregatedHookResult,
 } from './types';
 import type { HookRegistry } from './HookRegistry';
+import { denyFailedPreToolUse } from '@/snotra/preToolUseFailClosed';
 import { matchesQuery } from './matchers';
 
 /** Default per-hook timeout when a matcher doesn't set its own. */
@@ -467,7 +468,7 @@ function fold(outcomes: readonly HookOutcome[]): {
  * against the shared signal, so even a hook that ignores the signal is
  * force-unblocked when the timeout fires. Timeout/abort errors are
  * swallowed into the aggregated result's `errors` array (non-fatal by
- * default).
+ * default, except PreToolUse: fork snotra denies the call, see `denyFailedPreToolUse`).
  *
  * ## Internal matchers
  *
@@ -541,6 +542,7 @@ export async function executeHooks(
   reportErrors(outcomes, event, logger);
   const { aggregated: liveResult, onceReplayContribution } = fold(outcomes);
   const aggregated = combineAggregatedResults(pendingApproval, liveResult);
+  denyFailedPreToolUse(event, aggregated);
   if (
     event === 'PreToolUse' &&
     aggregated.decision === 'ask' &&

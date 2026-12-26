@@ -15,6 +15,7 @@ import {
   ToolOutputReferenceRegistry,
   snapshotResolvedArgs,
 } from '../toolOutputReferences';
+import { PRE_TOOL_USE_FAILURE_REASON } from '@/snotra/preToolUseFailClosed';
 import * as events from '@/utils/events';
 import { HookRegistry } from '@/hooks';
 import { ToolNode } from '../ToolNode';
@@ -195,7 +196,11 @@ describe.each([false, true])('unresolved references, event=%s', (eventMode) => {
       });
       expect(result.status).toBe('error');
       expect(result.tool_call_id).toBe('bad');
-      expect(result.content).toContain('tool8turn8');
+      expect(result.content).toContain(
+        mode === 'failure' && eventMode
+          ? PRE_TOOL_USE_FAILURE_REASON
+          : 'tool8turn8'
+      );
     }
   );
   it.each(['escaped', 'substituted'])(
