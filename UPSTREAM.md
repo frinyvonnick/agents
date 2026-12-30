@@ -27,21 +27,22 @@ upstream (decision of 23/12/2026). The LibreChat fork installs the tarball that 
 from this list (commits that touch this file and the check alone are exempt). The release workflow
 runs it.
 
-| Commit | What it does |
-|---|---|
-| `6443c8e7` | The summary request starts with the request before it (unpruned history) |
-| `483ca741` | A token trigger summarizes before any prune |
-| `43049b95` | A long last turn is cut inside when it alone fills the window |
-| `2e4cfde7` | The prune cut is held until the budget is reached again |
-| `6a580655` | Every summary exit without a summary says why at warn |
-| `8a2fc532` | The release workflow attaches the tarball to a GitHub release |
-| `fa83a2c5` | The held cut is held by message id, so another turn's list is never cut by it |
-| `3ca7c33a` | The release workflow pins its actions and checks this list |
-| `1f18554b` | The release check counts from the tag's upstream version; the write token stays out of git |
-| `ac1fdf3a` | Two submodule links from upstream v3.7.17, without `.gitmodules`, leave the index: the checkout of the release no longer fails on them |
-| `30358783` | An agent at the end of its steps (`finalAnswerAtLimit`), or a subagent past its `timeLimitMs`, makes a last model call without tools and answers instead of failing |
-| `0a4dce5e` | A PreToolUse hook that throws or runs past its timeout denies the call it was asked about, instead of leaving it to the other hooks |
-| `4dd795a8` | A killed local process keeps nothing past `maxSpawnedBytes` and ends the call even when a descendant holds its pipes; on Windows the kill takes the whole process tree |
+| Commit     | What it does                                                                                                                                                               |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `6443c8e7` | The summary request starts with the request before it (unpruned history)                                                                                                   |
+| `483ca741` | A token trigger summarizes before any prune                                                                                                                                |
+| `43049b95` | A long last turn is cut inside when it alone fills the window                                                                                                              |
+| `2e4cfde7` | The prune cut is held until the budget is reached again                                                                                                                    |
+| `6a580655` | Every summary exit without a summary says why at warn                                                                                                                      |
+| `8a2fc532` | The release workflow attaches the tarball to a GitHub release                                                                                                              |
+| `fa83a2c5` | The held cut is held by message id, so another turn's list is never cut by it                                                                                              |
+| `3ca7c33a` | The release workflow pins its actions and checks this list                                                                                                                 |
+| `1f18554b` | The release check counts from the tag's upstream version; the write token stays out of git                                                                                 |
+| `ac1fdf3a` | Two submodule links from upstream v3.7.17, without `.gitmodules`, leave the index: the checkout of the release no longer fails on them                                     |
+| `30358783` | An agent at the end of its steps (`finalAnswerAtLimit`), or a subagent past its `timeLimitMs`, makes a last model call without tools and answers instead of failing        |
+| `0a4dce5e` | A PreToolUse hook that throws or runs past its timeout denies the call it was asked about, instead of leaving it to the other hooks                                        |
+| `4dd795a8` | A killed local process keeps nothing past `maxSpawnedBytes` and ends the call even when a descendant holds its pipes; on Windows the kill takes the whole process tree     |
+| `a3118cb9` | `humanInTheLoop.arbiter` decides a folded PreToolUse `ask` before a human sees it; `requiresHuman` and a reviewed call keep the pause; any arbiter failure keeps the pause |
 
 ## 4. Scenarios, seen from outside
 
@@ -136,7 +137,7 @@ call itself has no time bound.
   (`DEFAULT_HOOK_TIMEOUT_MS` or the matcher's `timeout`)
 - When the agent calls a tool its matcher covers
 - Then the tool does not run and the model reads `Blocked: Approval policy could not be
-  evaluated`, in every approval mode; upstream folded the failure into `hasHookFailures` only, so
+evaluated`, in every approval mode; upstream folded the failure into `hasHookFailures` only, so
   the call ran on the other hooks' decision (a `bypass` policy let it through) unless the run was a
   background subagent in deny mode
 - And the same refusal comes when the hook chain itself cannot be evaluated (the evaluation
@@ -198,6 +199,29 @@ escalation. After a kill on `timeoutMs`, output is still kept for the escalation
 and no signal; it is reported as killed by the signal that taskkill stood for (`SIGTERM`, then
 `SIGKILL` for the escalation), as Node reported a `child.kill`. The real taskkill on a real `bash.exe` → `yes.exe` tree is not proven yet: only the fake child
 covers it.
+
+### An arbiter decides the asks before a human sees them
+
+- Given a foreground HITL run (`humanInTheLoop.enabled`) with `humanInTheLoop.arbiter`, and a
+  PreToolUse hook that asks approval for a call
+- When the agent makes the call
+- Then the arbiter receives the call after every hook rewrite (`updatedInput`), the folded reason
+  and the list of hooks that asked (`askedBy`: reason and matcher pattern); on `allow` the call
+  runs with no pause and the pending one-shot approval is cleared, on `ask` the pause happens with
+  the arbiter's reason at the head of the card
+- And an arbiter that throws, runs past `arbiterTimeoutMs` (10 s by default) or answers anything
+  but `allow` / `ask` keeps the pause
+- And a hook that asks with `requiresHuman: true` (folded with OR) keeps the pause without the
+  arbiter being asked; so does a call a human already reviewed, on resume
+- And each call of a batch is decided on its own; the direct in-process path behaves the same
+- And without an arbiter, nothing changes
+
+Commit: `a3118cb9` — Test: `src/snotra/toolApprovalArbiter.test.ts`
+
+Known limits: on resume, a call that the arbiter allowed in the pass that raised the interrupt is
+judged again (it is not in the reviewed payload); if the arbiter then asks, the call pauses again,
+as upstream does for a hook that asks again on resume. The arbiter is never asked about a reviewed
+call, so a human decision is never overridden.
 
 ### The release
 
