@@ -43,6 +43,7 @@ runs it.
 | `0a4dce5e` | A PreToolUse hook that throws or runs past its timeout denies the call it was asked about, instead of leaving it to the other hooks                                        |
 | `4dd795a8` | A killed local process keeps nothing past `maxSpawnedBytes` and ends the call even when a descendant holds its pipes; on Windows the kill takes the whole process tree     |
 | `a3118cb9` | `humanInTheLoop.arbiter` decides a folded PreToolUse `ask` before a human sees it; `requiresHuman` and a reviewed call keep the pause; any arbiter failure keeps the pause |
+| `91299b85` | The arbiter is not asked when the card lacks `approve` or the call lacks an id; a batch is judged at once; on resume an unconfirmed arbiter allow refuses that call alone  |
 
 ## 4. Scenarios, seen from outside
 
@@ -217,7 +218,7 @@ covers it.
 - And each call of a batch is decided on its own; the direct in-process path behaves the same
 - And without an arbiter, nothing changes
 
-Commit: `a3118cb9` — Test: `src/snotra/toolApprovalArbiter.test.ts`
+Commit: `a3118cb9`, `91299b85` — Test: `src/snotra/toolApprovalArbiter.test.ts`
 
 - And the arbiter is not asked about a call whose card would not offer `approve`
   (`allowedDecisions` without it), nor about a call without an id; the calls of a batch are judged
