@@ -131,6 +131,10 @@ import {
   inspectToolText,
 } from '@/protection/toolResult';
 import {
+  preToolUseFailureResult,
+  directPreToolUseFailureResult,
+} from '@/snotra/preToolUseFailClosed';
+import {
   resolveLangfuseRuntimeScope,
   withLangfuseRuntimeScope,
 } from '@/langfuseRuntimeScope';
@@ -142,6 +146,10 @@ import {
   StreamLimitExceededError,
   RUN_BREAKER_SCOPE_CONFIG_KEY,
 } from '@/llm/streamLimits';
+import {
+  askToolApprovalArbiter,
+  shouldAskArbiter,
+} from '@/snotra/toolApprovalArbiter';
 import {
   resolveLocalToolRegistry,
   resolveLocalExecutionTools,
@@ -156,10 +164,6 @@ import { Constants, GraphEvents, CODE_EXECUTION_TOOLS } from '@/common';
 import { ProviderTextProtectionError } from '@/protection/providerText';
 import { PreparedSubagentError } from '@/tools/preparedSubagents';
 import { attachRunStepResumeState } from '@/tools/runStepResume';
-import {
-  preToolUseFailureResult,
-  directPreToolUseFailureResult,
-} from '@/snotra/preToolUseFailClosed';
 import { isBackgroundDenyMode } from '@/types/hitl';
 import { hasInputFile } from '@/utils/toolFile';
 import { isPauseTurn } from '@/llm/truncation';
@@ -2859,11 +2863,12 @@ export class ToolNode<T = any> extends RunnableCallable<T, T> {
             matchQuery: call.name,
             onceReplayKey: approvalReplayKey,
             onceReplaySessionId: approvalReplaySessionId,
-          }).catch((): AggregatedHookResult =>
-            directPreToolUseFailureResult(
-              approvalReviewEvidence != null,
-              this.humanInTheLoop
-            )
+          }).catch(
+            (): AggregatedHookResult =>
+              directPreToolUseFailureResult(
+                approvalReviewEvidence != null,
+                this.humanInTheLoop
+              )
           );
 
       if (
@@ -2958,7 +2963,34 @@ export class ToolNode<T = any> extends RunnableCallable<T, T> {
           );
         }
 
-        if (preResult.decision === 'ask' || reviewedApproval != null) {
+        const arbiterVerdict = shouldAskArbiter(
+          this.humanInTheLoop,
+          preResult,
+          reviewedApproval != null
+        )
+          ? await askToolApprovalArbiter(this.humanInTheLoop!, {
+            toolName: call.name,
+            toolUseId: call.id ?? '',
+            toolInput: effectiveCall.args as Record<string, unknown>,
+            reason: preResult.reason,
+            askedBy: preResult.askedBy ?? [],
+            runId,
+            threadId,
+            agentId: this.agentId,
+          })
+          : undefined;
+        if (arbiterVerdict?.decision === 'allow' && approvalReplayKey != null) {
+          hookRegistry?.clearPendingToolApproval(
+            approvalReplaySessionId,
+            approvalReplayKey
+          );
+        }
+
+        if (
+          (preResult.decision === 'ask' &&
+            arbiterVerdict?.decision !== 'allow') ||
+          reviewedApproval != null
+        ) {
           if (this.humanInTheLoop?.enabled !== true) {
             // Fail closed when there is no foreground approval channel.
             const reason = isBackgroundDenyMode(this.humanInTheLoop)
@@ -3016,7 +3048,7 @@ export class ToolNode<T = any> extends RunnableCallable<T, T> {
               : reviewedApproval?.reviewConfig.allowed_decisions;
           const askReason =
             preResult.decision === 'ask'
-              ? preResult.reason
+              ? (arbiterVerdict?.reason ?? preResult.reason)
               : reviewedApproval?.request.description;
           const askEntry: AskEntry = {
             entry: {
@@ -4090,9 +4122,7 @@ export class ToolNode<T = any> extends RunnableCallable<T, T> {
                 matchQuery: entry.call.name,
                 onceReplayKey: approvalReplayKey,
                 onceReplaySessionId: approvalReplaySessionId,
-              }).catch(
-                (): AggregatedHookResult => preToolUseFailureResult()
-              );
+              }).catch((): AggregatedHookResult => preToolUseFailureResult());
             })
           );
 
@@ -4301,7 +4331,44 @@ export class ToolNode<T = any> extends RunnableCallable<T, T> {
           if (rejectReferences(entry)) continue;
         }
 
-        if (hookResult.decision === 'ask') {
+        const batchReviewed = getReviewedToolApproval(
+          approvalReviewEvidence?.payload,
+          entry.call.id
+        );
+        const batchArbiterVerdict = shouldAskArbiter(
+          this.humanInTheLoop,
+          hookResult,
+          batchReviewed != null
+        )
+          ? await askToolApprovalArbiter(this.humanInTheLoop!, {
+            toolName: entry.call.name,
+            toolUseId: entry.call.id ?? '',
+            toolInput: entry.args,
+            reason: hookResult.reason,
+            askedBy: hookResult.askedBy ?? [],
+            runId,
+            threadId,
+            agentId: this.agentId,
+          })
+          : undefined;
+        if (
+          batchArbiterVerdict?.decision === 'allow' &&
+          entry.call.id != null
+        ) {
+          hookRegistry?.clearPendingToolApproval(
+            approvalReplaySessionId,
+            createToolApprovalReplayKey(
+              config,
+              this.executingAgentId ?? this.agentId ?? '',
+              entry.call.id
+            )
+          );
+        }
+
+        if (
+          hookResult.decision === 'ask' &&
+          batchArbiterVerdict?.decision !== 'allow'
+        ) {
           /**
            * HITL is OFF by default — hosts must explicitly opt in via
            * `humanInTheLoop: { enabled: true }` to engage the
@@ -4347,7 +4414,7 @@ export class ToolNode<T = any> extends RunnableCallable<T, T> {
           }
           askEntries.push({
             entry,
-            reason: hookResult.reason,
+            reason: batchArbiterVerdict?.reason ?? hookResult.reason,
             allowedDecisions: hookResult.allowedDecisions,
           });
           continue;

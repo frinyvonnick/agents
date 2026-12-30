@@ -400,6 +400,41 @@ export function isAskUserQuestionInterrupt(
  * paused turn — exactly two for the interrupting tool, possibly
  * more across siblings.
  */
+/** One hook that asked for approval: its reason and the matcher pattern that fired it. */
+export interface ToolApprovalAskedBy {
+  reason?: string;
+  pattern?: string;
+}
+
+/** What an arbiter sees: the call after every hook rewrite, and who asked for approval. */
+export interface ToolApprovalArbiterRequest {
+  toolName: string;
+  toolUseId: string;
+  toolInput: Record<string, unknown>;
+  /** Reason of the hook that set the folded `ask`. */
+  reason?: string;
+  askedBy: ToolApprovalAskedBy[];
+  runId: string;
+  threadId?: string;
+  agentId?: string;
+}
+
+export interface ToolApprovalArbiterVerdict {
+  decision: 'allow' | 'ask';
+  /** Shown at the head of the approval card on `ask`. */
+  reason?: string;
+}
+
+/**
+ * Fork snotra: decides, in place of a human, a call the hooks asked approval for. Called only when
+ * the folded decision is `ask`, no hook set `requiresHuman`, and the call was not already reviewed
+ * by a human. Any error, timeout or answer other than `allow` / `ask` keeps the pause.
+ */
+export type ToolApprovalArbiter = (
+  request: ToolApprovalArbiterRequest,
+  options: { signal: AbortSignal }
+) => Promise<ToolApprovalArbiterVerdict>;
+
 export interface HumanInTheLoopConfig {
   /**
    * Master switch. Defaults to `false` — omit the field (or pass
@@ -416,6 +451,10 @@ export interface HumanInTheLoopConfig {
   backgroundPausePolicy?: 'deny' | 'reject';
   /** @internal Set only on detached children and their descendants, never on the parent run. */
   backgroundDeny?: true;
+  /** Fork snotra: decides foreground asks before a human sees them. */
+  arbiter?: ToolApprovalArbiter;
+  /** Fork snotra: past this delay the arbiter's answer is ignored and the pause happens. */
+  arbiterTimeoutMs?: number;
 }
 
 /** True only on an SDK-created background child, not a foreground HITL run. */

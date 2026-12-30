@@ -242,6 +242,24 @@ function applyDecision(agg: AggregatedHookResult, output: HookOutput): void {
   applyStopDecision(agg, decision, reason);
 }
 
+function applyAskedBy(
+  agg: AggregatedHookResult,
+  output: HookOutput,
+  pattern: string | undefined
+): void {
+  if (!('decision' in output) || output.decision !== 'ask') {
+    return;
+  }
+  const reason =
+    'reason' in output && typeof output.reason === 'string'
+      ? output.reason
+      : undefined;
+  agg.askedBy = [...(agg.askedBy ?? []), { reason, pattern }];
+  if ('requiresHuman' in output && output.requiresHuman === true) {
+    agg.requiresHuman = true;
+  }
+}
+
 function applyContext(agg: AggregatedHookResult, output: HookOutput): void {
   if (
     typeof output.additionalContext === 'string' &&
@@ -316,6 +334,12 @@ function applyAggregatedResult(
   target.errors.push(...source.errors);
   if (source.hasHookFailures === true) {
     target.hasHookFailures = true;
+  }
+  if (source.requiresHuman === true) {
+    target.requiresHuman = true;
+  }
+  if (source.askedBy != null) {
+    target.askedBy = [...(target.askedBy ?? []), ...source.askedBy];
   }
   if (source.decision != null) {
     applyToolDecision(target, source.decision, source.reason);
@@ -424,6 +448,7 @@ function fold(outcomes: readonly HookOutcome[]): {
       applyInjectedMessages(target, output);
       applyStopFlag(target, output);
       applyDecision(target, output);
+      applyAskedBy(target, output, outcome.matcher.pattern);
       applyUpdatedInput(target, output);
       applyUpdatedOutput(target, output);
       applyAllowedDecisions(target, output);

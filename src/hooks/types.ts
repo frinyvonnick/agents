@@ -437,6 +437,11 @@ export interface PreToolUseHookOutput extends BaseHookOutput {
    * registration order, same precedence rules as `updatedInput`.
    */
   allowedDecisions?: ReadonlyArray<'approve' | 'reject' | 'edit' | 'respond'>;
+  /**
+   * Fork snotra: with `decision: 'ask'`, only a human may approve; a
+   * `humanInTheLoop.arbiter` is not asked. Folded with OR.
+   */
+  requiresHuman?: boolean;
 }
 
 /** Stable identity for replaying a consumed one-shot tool approval. */
@@ -648,6 +653,10 @@ export interface AggregatedHookResult {
   stopReason?: string;
   /** True when any hook failed, including internal hooks with hidden diagnostics. */
   hasHookFailures?: true;
+  /** Fork snotra: true when any hook asked with `requiresHuman`. */
+  requiresHuman?: true;
+  /** Fork snotra: every hook that returned `ask`, with its reason and matcher pattern, in fold order. */
+  askedBy?: Array<{ reason?: string; pattern?: string }>;
   /** Error messages from hooks that threw; always present (possibly empty). */
   errors: string[];
 }
