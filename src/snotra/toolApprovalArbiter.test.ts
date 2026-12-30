@@ -39,11 +39,17 @@ const HOOK_REASON = 'echo needs a human look';
 
 interface Observed {
   executed: Array<Record<string, unknown>>;
+  /** Pending one-shot approvals in the registry when the tool runs. */
+  pendingAtExecution?: number;
   interruptRequests: Array<{ name: string; description?: string }>;
 }
 
 interface EchoRunOptions {
   registry: HookRegistry;
+  /** Decisions to resume with once the run pauses, by tool call id. */
+  resumeWith?: t.ToolApprovalDecisionMap;
+  /** Swaps the arbiter before the resume. */
+  arbiterOnResume?: ToolApprovalArbiter;
   arbiter?: ToolApprovalArbiter;
   arbiterTimeoutMs?: number;
   calls?: Array<{ id: string; text: string }>;
@@ -56,6 +62,8 @@ async function runEchoCalls(options: EchoRunOptions): Promise<Observed> {
   const toolHandler: t.EventHandler = {
     handle: async (_event: string, rawData: unknown): Promise<void> => {
       const data = rawData as t.ToolExecuteBatchRequest;
+      observed.pendingAtExecution =
+        options.registry['pendingToolApprovals'].size;
       data.resolve(
         data.toolCalls.map((toolCall: t.ToolCallRequest) => {
           observed.executed.push(toolCall.args as Record<string, unknown>);
@@ -67,6 +75,13 @@ async function runEchoCalls(options: EchoRunOptions): Promise<Observed> {
         })
       );
     },
+  };
+  const humanInTheLoop: t.HumanInTheLoopConfig = {
+    enabled: true,
+    ...(options.arbiter != null ? { arbiter: options.arbiter } : {}),
+    ...(options.arbiterTimeoutMs != null
+      ? { arbiterTimeoutMs: options.arbiterTimeoutMs }
+      : {}),
   };
   const run = await Run.create<t.IState>({
     runId: 'arbiter-run',
@@ -84,13 +99,7 @@ async function runEchoCalls(options: EchoRunOptions): Promise<Observed> {
       [GraphEvents.CHAT_MODEL_END]: new ModelEndHandler(),
     },
     hooks: options.registry,
-    humanInTheLoop: {
-      enabled: true,
-      ...(options.arbiter != null ? { arbiter: options.arbiter } : {}),
-      ...(options.arbiterTimeoutMs != null
-        ? { arbiterTimeoutMs: options.arbiterTimeoutMs }
-        : {}),
-    },
+    humanInTheLoop,
   });
   run.Graph!.overrideTestModel(
     ['calling echo'],
@@ -102,13 +111,20 @@ async function runEchoCalls(options: EchoRunOptions): Promise<Observed> {
       type: 'tool_call' as const,
     }))
   );
+  const streamConfig = {
+    configurable: { thread_id: `arbiter-thread-${Math.random()}` },
+    version: 'v2' as const,
+  };
   await run.processStream(
     { messages: [new HumanMessage('echo hi')] },
-    {
-      configurable: { thread_id: `arbiter-thread-${Math.random()}` },
-      version: 'v2' as const,
-    }
+    streamConfig
   );
+  if (options.resumeWith != null && run.getInterrupt() != null) {
+    if (options.arbiterOnResume != null) {
+      humanInTheLoop.arbiter = options.arbiterOnResume;
+    }
+    await run.resume(options.resumeWith, streamConfig);
+  }
   const interrupt = run.getInterrupt();
   if (interrupt != null && isToolApprovalInterrupt(interrupt.payload)) {
     observed.interruptRequests = interrupt.payload.action_requests.map(
@@ -319,5 +335,251 @@ describe('a tool approval arbiter decides the asks a human would see (fork snotr
     );
 
     expect(received).toEqual([{ text: 'rewritten' }]);
+  });
+
+  it('leaves no pending approval of a one-shot hook once the arbiter allows', async () => {
+    const registry = new HookRegistry();
+    const askingOnce: HookCallback<
+      'PreToolUse'
+    > = async (): Promise<PreToolUseHookOutput> => ({
+      decision: 'ask',
+      reason: HOOK_REASON,
+    });
+    registry.register('PreToolUse', {
+      pattern: '^echo$',
+      once: true,
+      hooks: [askingOnce],
+    });
+
+    const observed = await runEchoCalls({
+      registry,
+      arbiter: recordingArbiter(() => 'allow', []),
+    });
+
+    expect(observed.executed).toEqual([{ text: 'hi' }]);
+    expect(observed.pendingAtExecution).toBe(0);
+  });
+
+  it('never allows when the hook did not offer approve', async () => {
+    const seen: ToolApprovalArbiterRequest[] = [];
+    const observed = await runEchoCalls({
+      registry: askingRegistry({
+        decision: 'ask',
+        reason: HOOK_REASON,
+        allowedDecisions: ['reject', 'respond'],
+      }),
+      arbiter: recordingArbiter(() => 'allow', seen),
+    });
+
+    expect(seen).toEqual([]);
+    expect(observed.executed).toEqual([]);
+    expect(observed.interruptRequests).toHaveLength(1);
+  });
+
+  it('asks the arbiter about the calls of a batch at the same time', async () => {
+    let inFlight = 0;
+    let mostInFlight = 0;
+    const observed = await runEchoCalls({
+      registry: askingRegistry({ decision: 'ask', reason: HOOK_REASON }),
+      arbiter: async () => {
+        inFlight += 1;
+        mostInFlight = Math.max(mostInFlight, inFlight);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        inFlight -= 1;
+        return { decision: 'allow' };
+      },
+      calls: [
+        { id: 'call_one', text: 'one' },
+        { id: 'call_two', text: 'two' },
+      ],
+    });
+
+    expect(mostInFlight).toBe(2);
+    expect(observed.executed).toHaveLength(2);
+  });
+
+  it('keeps the human approval on resume when the arbiter then fails on the call it had allowed', async () => {
+    const observed = await runEchoCalls({
+      registry: askingRegistry({ decision: 'ask', reason: HOOK_REASON }),
+      arbiter: recordingArbiter(
+        (request) => (request.toolUseId === 'call_safe' ? 'allow' : 'ask'),
+        []
+      ),
+      arbiterOnResume: async () => {
+        throw new Error('judge down on resume');
+      },
+      resumeWith: { call_other: { type: 'approve' } },
+      calls: [
+        { id: 'call_safe', text: 'safe' },
+        { id: 'call_other', text: 'other' },
+      ],
+    });
+
+    expect(observed.executed).toEqual([{ text: 'other' }]);
+    expect(observed.interruptRequests).toEqual([]);
+  });
+
+  describe('on the direct in-process path', () => {
+    async function invokeDirect(
+      output: PreToolUseHookOutput,
+      humanInTheLoop: t.HumanInTheLoopConfig,
+      callId = 'call_direct'
+    ): Promise<{
+      received: Array<Record<string, unknown>>;
+      settled: 'resolved' | 'rejected';
+    }> {
+      const received: Array<Record<string, unknown>> = [];
+      const echo = tool(
+        async (input: Record<string, unknown>): Promise<string> => {
+          received.push(input);
+          return 'EXECUTED';
+        },
+        {
+          name: 'echo',
+          description: 'direct in-process echo',
+          schema: z.object({ text: z.string().optional() }),
+        }
+      ) as unknown as StructuredToolInterface;
+      const node = new ToolNode({
+        tools: [echo],
+        eventDrivenMode: true,
+        hookRegistry: askingRegistry(output),
+        directToolNames: new Set(['echo']),
+        humanInTheLoop,
+      });
+      const settled = await node
+        .invoke(
+          {
+            messages: [
+              new AIMessage({
+                content: '',
+                tool_calls: [
+                  { id: callId, name: 'echo', args: { text: 'hi' } },
+                ],
+              }),
+            ],
+          },
+          { configurable: { thread_id: 'arbiter-direct' } }
+        )
+        .then(
+          () => 'resolved' as const,
+          () => 'rejected' as const
+        );
+      return { received, settled };
+    }
+
+    it('leaves no pending approval of a one-shot hook once the arbiter allows', async () => {
+      const registry = new HookRegistry();
+      const askingOnce: HookCallback<
+        'PreToolUse'
+      > = async (): Promise<PreToolUseHookOutput> => ({
+        decision: 'ask',
+        reason: HOOK_REASON,
+      });
+      registry.register('PreToolUse', {
+        pattern: '^echo$',
+        once: true,
+        hooks: [askingOnce],
+      });
+      const pendingAtExecution: number[] = [];
+      const echo = tool(
+        async (): Promise<string> => {
+          pendingAtExecution.push(registry['pendingToolApprovals'].size);
+          return 'EXECUTED';
+        },
+        {
+          name: 'echo',
+          description: 'direct in-process echo',
+          schema: z.object({ text: z.string().optional() }),
+        }
+      ) as unknown as StructuredToolInterface;
+      const node = new ToolNode({
+        tools: [echo],
+        eventDrivenMode: true,
+        hookRegistry: registry,
+        directToolNames: new Set(['echo']),
+        humanInTheLoop: {
+          enabled: true,
+          arbiter: async () => ({ decision: 'allow' }),
+        },
+      });
+
+      await node.invoke(
+        {
+          messages: [
+            new AIMessage({
+              content: '',
+              tool_calls: [
+                { id: 'call_direct', name: 'echo', args: { text: 'hi' } },
+              ],
+            }),
+          ],
+        },
+        { configurable: { thread_id: 'arbiter-direct-once' } }
+      );
+
+      expect(pendingAtExecution).toEqual([0]);
+    });
+
+    it('keeps the pause when the arbiter throws', async () => {
+      const { received } = await invokeDirect(
+        { decision: 'ask', reason: HOOK_REASON },
+        {
+          enabled: true,
+          arbiter: async () => {
+            throw new Error('judge down');
+          },
+        }
+      );
+      expect(received).toEqual([]);
+    });
+
+    it('keeps the pause past the arbiter timeout', async () => {
+      const timers: NodeJS.Timeout[] = [];
+      const { received } = await invokeDirect(
+        { decision: 'ask', reason: HOOK_REASON },
+        {
+          enabled: true,
+          arbiterTimeoutMs: 20,
+          arbiter: () =>
+            new Promise((resolve) => {
+              timers.push(
+                setTimeout(() => resolve({ decision: 'allow' }), 2000)
+              );
+            }),
+        }
+      );
+      for (const timer of timers) clearTimeout(timer);
+      expect(received).toEqual([]);
+    });
+
+    it('never asks the arbiter when a hook requires a human', async () => {
+      const seen: ToolApprovalArbiterRequest[] = [];
+      const { received } = await invokeDirect(
+        { decision: 'ask', reason: HOOK_REASON, requiresHuman: true },
+        { enabled: true, arbiter: recordingArbiter(() => 'allow', seen) }
+      );
+      expect(seen).toEqual([]);
+      expect(received).toEqual([]);
+    });
+
+    it('keeps the pause without an arbiter', async () => {
+      const { received } = await invokeDirect(
+        { decision: 'ask', reason: HOOK_REASON },
+        { enabled: true }
+      );
+      expect(received).toEqual([]);
+    });
+
+    it('never asks the arbiter about a call without an id', async () => {
+      const seen: ToolApprovalArbiterRequest[] = [];
+      const { received } = await invokeDirect(
+        { decision: 'ask', reason: HOOK_REASON },
+        { enabled: true, arbiter: recordingArbiter(() => 'allow', seen) },
+        ''
+      );
+      expect(seen).toEqual([]);
+      expect(received).toEqual([]);
+    });
   });
 });

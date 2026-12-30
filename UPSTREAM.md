@@ -136,8 +136,9 @@ call itself has no time bound.
 - Given a PreToolUse hook (a host approval gate) that throws, or runs past its timeout
   (`DEFAULT_HOOK_TIMEOUT_MS` or the matcher's `timeout`)
 - When the agent calls a tool its matcher covers
-- Then the tool does not run and the model reads `Blocked: Approval policy could not be
-evaluated`, in every approval mode; upstream folded the failure into `hasHookFailures` only, so
+- Then the tool does not run and the model reads
+  `Blocked: Approval policy could not be evaluated`, in every approval mode; upstream folded the
+  failure into `hasHookFailures` only, so
   the call ran on the other hooks' decision (a `bypass` policy let it through) unless the run was a
   background subagent in deny mode
 - And the same refusal comes when the hook chain itself cannot be evaluated (the evaluation
@@ -218,10 +219,17 @@ covers it.
 
 Commit: `a3118cb9` — Test: `src/snotra/toolApprovalArbiter.test.ts`
 
-Known limits: on resume, a call that the arbiter allowed in the pass that raised the interrupt is
-judged again (it is not in the reviewed payload); if the arbiter then asks, the call pauses again,
-as upstream does for a hook that asks again on resume. The arbiter is never asked about a reviewed
-call, so a human decision is never overridden.
+- And the arbiter is not asked about a call whose card would not offer `approve`
+  (`allowedDecisions` without it), nor about a call without an id; the calls of a batch are judged
+  at the same time
+- And on resume, a call the arbiter allowed in the pass that paused (absent from the reviewed batch)
+  is judged again; if the arbiter does not allow it again, that call alone is refused with
+  `The approval arbiter did not confirm this call on resume — failing closed`, and the calls the
+  human approved run
+- And a one-shot hook whose ask the arbiter allowed leaves no pending approval behind
+
+Known limits: a call allowed by the arbiter can be refused on resume when the arbiter changes its
+mind or fails then; it never runs without the arbiter's or a human's yes.
 
 ### The release
 

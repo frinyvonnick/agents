@@ -131,6 +131,11 @@ import {
   inspectToolText,
 } from '@/protection/toolResult';
 import {
+  ARBITER_RESUME_REFUSAL_REASON,
+  askToolApprovalArbiter,
+  shouldAskArbiter,
+} from '@/snotra/toolApprovalArbiter';
+import {
   preToolUseFailureResult,
   directPreToolUseFailureResult,
 } from '@/snotra/preToolUseFailClosed';
@@ -146,10 +151,6 @@ import {
   StreamLimitExceededError,
   RUN_BREAKER_SCOPE_CONFIG_KEY,
 } from '@/llm/streamLimits';
-import {
-  askToolApprovalArbiter,
-  shouldAskArbiter,
-} from '@/snotra/toolApprovalArbiter';
 import {
   resolveLocalToolRegistry,
   resolveLocalExecutionTools,
@@ -2963,26 +2964,47 @@ export class ToolNode<T = any> extends RunnableCallable<T, T> {
           );
         }
 
-        const arbiterVerdict = shouldAskArbiter(
-          this.humanInTheLoop,
-          preResult,
-          reviewedApproval != null
-        )
-          ? await askToolApprovalArbiter(this.humanInTheLoop!, {
-            toolName: call.name,
-            toolUseId: call.id ?? '',
-            toolInput: effectiveCall.args as Record<string, unknown>,
-            reason: preResult.reason,
-            askedBy: preResult.askedBy ?? [],
-            runId,
-            threadId,
-            agentId: this.agentId,
-          })
-          : undefined;
+        const arbiterVerdict =
+          call.id != null &&
+          call.id !== '' &&
+          approvalReplayKey != null &&
+          shouldAskArbiter(
+            this.humanInTheLoop,
+            preResult,
+            reviewedApproval != null
+          )
+            ? await askToolApprovalArbiter(this.humanInTheLoop!, {
+              toolName: call.name,
+              toolUseId: call.id ?? '',
+              toolInput: effectiveCall.args as Record<string, unknown>,
+              reason: preResult.reason,
+              askedBy: preResult.askedBy ?? [],
+              runId,
+              threadId,
+              agentId: this.agentId,
+            })
+            : undefined;
         if (arbiterVerdict?.decision === 'allow' && approvalReplayKey != null) {
           hookRegistry?.clearPendingToolApproval(
             approvalReplaySessionId,
             approvalReplayKey
+          );
+        }
+        if (
+          arbiterVerdict != null &&
+          arbiterVerdict.decision !== 'allow' &&
+          approvalEvidenceAppliesToBatch
+        ) {
+          return persistOutput(
+            this.blockDirectCall({
+              call,
+              resolvedArgs,
+              reason: ARBITER_RESUME_REFUSAL_REASON,
+              hookRegistry,
+              runId,
+              threadId,
+            }),
+            effectiveCall.args as Record<string, unknown>
           );
         }
 
@@ -4299,6 +4321,38 @@ export class ToolNode<T = any> extends RunnableCallable<T, T> {
         >;
       }> = [];
 
+      const arbiterVerdicts = await Promise.all(
+        preToolCalls.map((entry, index) =>
+          entry.call.id != null &&
+          entry.call.id !== '' &&
+          shouldAskArbiter(
+            this.humanInTheLoop,
+            preResults[index],
+            getReviewedToolApproval(
+              approvalReviewEvidence?.payload,
+              entry.call.id
+            ) != null
+          )
+            ? askToolApprovalArbiter(this.humanInTheLoop!, {
+              toolName: entry.call.name,
+              toolUseId: entry.call.id,
+              toolInput:
+                  preResults[index].updatedInput != null
+                    ? this.coerceEventToolArgs(
+                      entry.call.name,
+                      preResults[index].updatedInput
+                    )
+                    : entry.args,
+              reason: preResults[index].reason,
+              askedBy: preResults[index].askedBy ?? [],
+              runId,
+              threadId,
+              agentId: this.agentId,
+            })
+            : undefined
+        )
+      );
+
       for (let i = 0; i < preToolCalls.length; i++) {
         const hookResult = preResults[i];
         const entry = preToolCalls[i];
@@ -4331,26 +4385,7 @@ export class ToolNode<T = any> extends RunnableCallable<T, T> {
           if (rejectReferences(entry)) continue;
         }
 
-        const batchReviewed = getReviewedToolApproval(
-          approvalReviewEvidence?.payload,
-          entry.call.id
-        );
-        const batchArbiterVerdict = shouldAskArbiter(
-          this.humanInTheLoop,
-          hookResult,
-          batchReviewed != null
-        )
-          ? await askToolApprovalArbiter(this.humanInTheLoop!, {
-            toolName: entry.call.name,
-            toolUseId: entry.call.id ?? '',
-            toolInput: entry.args,
-            reason: hookResult.reason,
-            askedBy: hookResult.askedBy ?? [],
-            runId,
-            threadId,
-            agentId: this.agentId,
-          })
-          : undefined;
+        const batchArbiterVerdict = arbiterVerdicts[i];
         if (
           batchArbiterVerdict?.decision === 'allow' &&
           entry.call.id != null
@@ -4363,6 +4398,15 @@ export class ToolNode<T = any> extends RunnableCallable<T, T> {
               entry.call.id
             )
           );
+        }
+
+        if (
+          batchArbiterVerdict != null &&
+          batchArbiterVerdict.decision !== 'allow' &&
+          approvalReviewEvidence != null
+        ) {
+          blockEntry(entry, ARBITER_RESUME_REFUSAL_REASON);
+          continue;
         }
 
         if (

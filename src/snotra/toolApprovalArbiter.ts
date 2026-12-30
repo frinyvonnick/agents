@@ -10,7 +10,10 @@ export const DEFAULT_ARBITER_TIMEOUT_MS = 10_000;
 
 const ARBITER_FAILURE_VERDICT: ToolApprovalArbiterVerdict = { decision: 'ask' };
 
-/** The arbiter is asked only about a fresh `ask` no hook reserved for a human. */
+/**
+ * The arbiter is asked only about a fresh `ask` that no hook reserved for a human and whose card
+ * would offer `approve`: an `allow` stands for a click on accept.
+ */
 export function shouldAskArbiter(
   humanInTheLoop: HumanInTheLoopConfig | undefined,
   hookResult: AggregatedHookResult,
@@ -21,6 +24,8 @@ export function shouldAskArbiter(
     humanInTheLoop.arbiter != null &&
     hookResult.decision === 'ask' &&
     hookResult.requiresHuman !== true &&
+    (hookResult.allowedDecisions == null ||
+      hookResult.allowedDecisions.includes('approve')) &&
     !alreadyReviewed
   );
 }
@@ -70,3 +75,11 @@ export async function askToolApprovalArbiter(
     clearTimeout(timer);
   }
 }
+
+/**
+ * On resume, a call absent from the reviewed batch was allowed by the arbiter in the pass that
+ * paused. If the arbiter does not allow it again, it is refused alone: pausing it again would
+ * change the reviewed proposal and refuse the calls the human just approved.
+ */
+export const ARBITER_RESUME_REFUSAL_REASON =
+  'The approval arbiter did not confirm this call on resume — failing closed';
