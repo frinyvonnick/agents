@@ -40,19 +40,19 @@ function startScriptedServer(): Promise<{
       const message = hasResult
         ? { role: 'assistant', content: FINAL_ANSWER }
         : {
-            role: 'assistant',
-            content: '',
-            tool_calls: [
-              {
-                id: 'call_bash',
-                type: 'function',
-                function: {
-                  name: Constants.BASH_TOOL,
-                  arguments: JSON.stringify({ command: 'get_logs --since 1h' }),
-                },
+          role: 'assistant',
+          content: '',
+          tool_calls: [
+            {
+              id: 'call_bash',
+              type: 'function',
+              function: {
+                name: Constants.BASH_TOOL,
+                arguments: JSON.stringify({ command: 'get_logs --since 1h' }),
               },
-            ],
-          };
+            },
+          ],
+        };
       response.writeHead(200, { 'Content-Type': 'application/json' });
       response.end(
         JSON.stringify({
@@ -124,12 +124,12 @@ describe('bash_tool guides an agent tool call to run_tools_with_bash (fork snotr
           },
           ...(programmatic
             ? [
-                {
-                  name: Constants.BASH_PROGRAMMATIC_TOOL_CALLING,
-                  description: 'Runs a bash script that calls tools.',
-                  parameters: emptySchema,
-                },
-              ]
+              {
+                name: Constants.BASH_PROGRAMMATIC_TOOL_CALLING,
+                description: 'Runs a bash script that calls tools.',
+                parameters: emptySchema,
+              },
+            ]
             : []),
         ],
       } as unknown as t.AgentInputs;
