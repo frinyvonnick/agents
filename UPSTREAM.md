@@ -46,6 +46,7 @@ runs it.
 | `91299b85` | The arbiter is not asked when the card lacks `approve` or the call lacks an id; a batch is judged at once; on resume an unconfirmed arbiter allow refuses that call alone  |
 | `0240e986` | `bash_tool` says it exposes no agent tools; a `command not found` on an agent tool name gets a note (`tool_search` when deferred)                                          |
 | `118f8302` | The note reads the output in linear time, names `run_tools_with_bash` only when the agent has it, and names every MCP server of a bare name                                |
+| `df3a4ba9` | The scenario of `118f8302` indented as eslint asks (no behaviour change)                                                                                                   |
 
 ## 4. Scenarios, seen from outside
 
@@ -251,7 +252,7 @@ mind or fails then; it never runs without the arbiter's or a human's yes.
   MCP servers names each of them; a 100 000-character output without a space is read in under a
   second (the first expression took 21 s on it)
 
-Commit: `0240e986`, `118f8302` — Test: `src/specs/bash-tool-call-guide.test.ts` (« tells the model
+Commit: `0240e986`, `118f8302`, `df3a4ba9` — Test: `src/specs/bash-tool-call-guide.test.ts` (« tells the model
 which tool runs a script that calls tools, before and after the mistake (run_tools_with_bash
 offered: true / false) ») ; `src/snotra/bashToolCallGuide.test.ts` (« says nothing for a missing
 command that is not an agent tool » ; « names every MCP server that exposes the bare name » ;
