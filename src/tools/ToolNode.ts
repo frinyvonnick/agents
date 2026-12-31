@@ -5301,6 +5301,7 @@ export class ToolNode<T = any> extends RunnableCallable<T, T> {
             refKey
           );
 
+          /** Snotra fork: the note comes after the cap, so it may pass `maxToolResultChars` by its length. */
           contentString += this.guideBashToolCalls(toolName, finalToolOutput);
           toolMessage = new ToolMessage({
             status: 'success',

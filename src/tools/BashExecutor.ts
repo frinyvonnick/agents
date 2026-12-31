@@ -39,7 +39,7 @@ import { Constants } from '@/common';
 config();
 
 /** Snotra fork: models ran agent tools as shell commands here (31/12/2026). */
-export const BASH_NO_AGENT_TOOLS_GUIDANCE = `This tool exposes no agent tools; to call tools from a script, use \`${Constants.BASH_PROGRAMMATIC_TOOL_CALLING}\`.`;
+export const BASH_NO_AGENT_TOOLS_GUIDANCE = `This tool exposes no agent tools; to call tools from a script, use \`${Constants.BASH_PROGRAMMATIC_TOOL_CALLING}\` when it is offered.`;
 
 export const BashExecutionToolSchema = {
   type: 'object',

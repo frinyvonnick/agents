@@ -1,22 +1,40 @@
 import { Constants } from '@/common';
 
-/** `bash: line 1: name: command not found`, `sh: 1: name: not found`. */
-const MISSING_COMMAND = /([A-Za-z_][\w.-]*): (?:command )?not found/g;
+const NOT_FOUND = 'not found';
 
-function resolveAgentTool(
+/**
+ * `bash: line 1: name: command not found`, `sh: 1: name: not found`. The
+ * lookbehind starts a name only at its first character, so a long run of name
+ * characters (a base64 blob) is scanned once, not once per position.
+ */
+const MISSING_COMMAND =
+  /(?<![\w.-])([A-Za-z_][\w.-]*): (?:command )?not found/g;
+
+function resolveAgentTools(
   missing: string,
   agentTools: ReadonlyMap<string, boolean>
-): string | undefined {
+): string[] {
   if (agentTools.has(missing)) {
-    return missing;
+    return [missing];
   }
   const prefix = `${missing}${Constants.MCP_DELIMITER}`;
-  for (const name of agentTools.keys()) {
-    if (name.startsWith(prefix)) {
-      return name;
-    }
-  }
-  return undefined;
+  return Array.from(agentTools.keys()).filter((name) =>
+    name.startsWith(prefix)
+  );
+}
+
+function describeAgentTool(
+  name: string,
+  deferred: boolean,
+  programmatic: boolean
+): string {
+  const howToCall = programmatic
+    ? `Call it directly, or from a script with \`${Constants.BASH_PROGRAMMATIC_TOOL_CALLING}\`.`
+    : 'Call it directly.';
+  const discovery = deferred
+    ? ` It is deferred: find it with \`${Constants.TOOL_SEARCH}\` in an earlier turn first.`
+    : '';
+  return `Note: \`${name}\` is also a tool of this agent: \`${Constants.BASH_TOOL}\` cannot call it. ${howToCall}${discovery}`;
 }
 
 /**
@@ -30,6 +48,9 @@ export function bashToolCallGuide(
   output: string,
   listAgentTools: () => ReadonlyMap<string, boolean>
 ): string {
+  if (!output.includes(NOT_FOUND)) {
+    return '';
+  }
   const missing = new Set(
     Array.from(output.matchAll(MISSING_COMMAND), (match) => match[1])
   );
@@ -37,19 +58,14 @@ export function bashToolCallGuide(
     return '';
   }
   const agentTools = listAgentTools();
+  const programmatic = agentTools.has(Constants.BASH_PROGRAMMATIC_TOOL_CALLING);
   const notes = new Set<string>();
   for (const command of missing) {
-    const name = resolveAgentTool(command, agentTools);
-    if (name == null) {
-      continue;
+    for (const name of resolveAgentTools(command, agentTools)) {
+      notes.add(
+        describeAgentTool(name, agentTools.get(name) === true, programmatic)
+      );
     }
-    const deferred =
-      agentTools.get(name) === true
-        ? ` It is deferred: find it with \`${Constants.TOOL_SEARCH}\` in an earlier turn first.`
-        : '';
-    notes.add(
-      `Note: \`${name}\` is a tool of this agent, not a shell command: \`${Constants.BASH_TOOL}\` exposes no tools. Call it directly, or from a script with \`${Constants.BASH_PROGRAMMATIC_TOOL_CALLING}\`.${deferred}`
-    );
   }
   return notes.size === 0 ? '' : `\n\n${Array.from(notes).join('\n')}`;
 }
