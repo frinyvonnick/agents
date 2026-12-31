@@ -44,6 +44,7 @@ runs it.
 | `4dd795a8` | A killed local process keeps nothing past `maxSpawnedBytes` and ends the call even when a descendant holds its pipes; on Windows the kill takes the whole process tree     |
 | `a3118cb9` | `humanInTheLoop.arbiter` decides a folded PreToolUse `ask` before a human sees it; `requiresHuman` and a reviewed call keep the pause; any arbiter failure keeps the pause |
 | `91299b85` | The arbiter is not asked when the card lacks `approve` or the call lacks an id; a batch is judged at once; on resume an unconfirmed arbiter allow refuses that call alone  |
+| `0240e986` | `bash_tool` says it exposes no agent tools; a `command not found` on an agent tool name gets a note naming `run_tools_with_bash` (and `tool_search` when deferred) |
 
 ## 4. Scenarios, seen from outside
 
@@ -231,6 +232,27 @@ Commit: `a3118cb9`, `91299b85` — Test: `src/snotra/toolApprovalArbiter.test.ts
 
 Known limits: a call allowed by the arbiter can be refused on resume when the arbiter changes its
 mind or fails then; it never runs without the arbiter's or a human's yes.
+
+### `bash_tool` points tool calls to `run_tools_with_bash`
+
+- Given an event-driven agent with `bash_tool` (its description from
+  `buildBashExecutionToolDescription`) and a deferred MCP tool `get_logs_mcp_coolify`
+- When the model runs `get_logs` as a command through `bash_tool` and the host returns
+  `bash: line 1: get_logs: command not found` (exit code 0, as on 31/12/2026)
+- Then the `bash_tool` offered in the first request says it exposes no agent tools and names
+  `run_tools_with_bash`, and the tool result in the next request keeps the output and adds a note:
+  `get_logs_mcp_coolify` is a tool of this agent, call it directly or from a script with
+  `run_tools_with_bash`, after finding it with `tool_search` in an earlier turn since it is deferred
+- And a missing command that is no agent tool (`jq`) gets no note
+
+Commit: `0240e986` — Test: `src/specs/bash-tool-call-guide.test.ts` (« tells the model which tool
+runs a script that calls tools, before and after the mistake ») ;
+`src/snotra/bashToolCallGuide.test.ts`
+
+Known limits: only the event-driven path (the LibreChat fork's) adds the note; the direct
+in-process path does not. The LibreChat fork writes its own `bash_tool` description for an attached
+workspace, so that variant does not get the new line. A `PostToolUse` hook that rewrites the output
+still gets the note appended to its version.
 
 ### The release
 
