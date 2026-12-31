@@ -62,7 +62,7 @@ jobs:
         run: npm run typecheck
 
       - name: Test the summarization, pruning and final-answer suites
-        run: npx jest src/graphs src/summarization src/messages src/specs/summar src/specs/prune src/specs/compaction src/specs/final-answer-at-limit src/snotra
+        run: npx jest src/graphs src/summarization src/messages src/specs/summar src/specs/prune src/specs/compaction src/specs/final-answer-at-limit src/specs/bash-tool-call-guide src/snotra
         env:
           NODE_OPTIONS: --experimental-vm-modules
 

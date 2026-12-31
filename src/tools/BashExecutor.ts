@@ -38,6 +38,9 @@ import { Constants } from '@/common';
 
 config();
 
+/** Snotra fork: models ran agent tools as shell commands here (31/12/2026). */
+export const BASH_NO_AGENT_TOOLS_GUIDANCE = `This tool exposes no agent tools; to call tools from a script, use \`${Constants.BASH_PROGRAMMATIC_TOOL_CALLING}\`.`;
+
 export const BashExecutionToolSchema = {
   type: 'object',
   properties: {
@@ -72,6 +75,7 @@ Usage:
 - Generated files are automatically delivered; **DO NOT** provide download links.
 - ${CODE_ARTIFACT_PATH_GUIDANCE}
 - ${BASH_SHELL_GUIDANCE}
+- ${BASH_NO_AGENT_TOOLS_GUIDANCE}
 - NEVER use this tool to execute malicious commands.
 `.trim();
 
@@ -96,6 +100,7 @@ Usage:
 - Generated files are automatically delivered; **DO NOT** provide download links.
 - ${CODE_ARTIFACT_PATH_GUIDANCE}
 - ${BASH_SHELL_GUIDANCE}
+- ${BASH_NO_AGENT_TOOLS_GUIDANCE}
 - NEVER use this tool to execute malicious commands.
 `.trim();
 
@@ -107,6 +112,7 @@ Usage:
 - Injected files and generated artifacts use \${LIBRECHAT_CODE_DATA_DIR:-/mnt/data}; write durable files to the project root.
 - Generated artifacts are automatically delivered; **DO NOT** provide download links.
 - ${BASH_SHELL_GUIDANCE}
+- ${BASH_NO_AGENT_TOOLS_GUIDANCE}
 - NEVER use this tool to execute malicious commands.
 `.trim();
 

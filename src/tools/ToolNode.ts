@@ -165,6 +165,7 @@ import { Constants, GraphEvents, CODE_EXECUTION_TOOLS } from '@/common';
 import { ProviderTextProtectionError } from '@/protection/providerText';
 import { PreparedSubagentError } from '@/tools/preparedSubagents';
 import { attachRunStepResumeState } from '@/tools/runStepResume';
+import { bashToolCallGuide } from '@/snotra/bashToolCallGuide';
 import { isBackgroundDenyMode } from '@/types/hitl';
 import { hasInputFile } from '@/utils/toolFile';
 import { isPauseTurn } from '@/llm/truncation';
@@ -1707,6 +1708,31 @@ export class ToolNode<T = any> extends RunnableCallable<T, T> {
       this.toolRegistry?.get(toolName)?.parameters ??
       this.getToolAdditions?.().get(toolName)?.parameters
     );
+  }
+
+  /** Snotra fork: each tool name of the agent, mapped to whether it is deferred. */
+  private listAgentTools(): ReadonlyMap<string, boolean> {
+    const agentTools = new Map<string, boolean>();
+    for (const name of this.toolMap.keys()) {
+      agentTools.set(name, false);
+    }
+    for (const registry of [this.toolRegistry, this.toolDefinitions]) {
+      for (const [name, definition] of registry ?? []) {
+        agentTools.set(
+          name,
+          agentTools.get(name) === true || definition.defer_loading === true
+        );
+      }
+    }
+    return agentTools;
+  }
+
+  /** Snotra fork: the note a `bash_tool` output gets when it ran an agent tool as a command. */
+  private guideBashToolCalls(toolName: string, output: unknown): string {
+    if (toolName !== Constants.BASH_TOOL || typeof output !== 'string') {
+      return '';
+    }
+    return bashToolCallGuide(output, () => this.listAgentTools());
   }
 
   private coerceEventToolArgs(
@@ -5275,6 +5301,7 @@ export class ToolNode<T = any> extends RunnableCallable<T, T> {
             refKey
           );
 
+          contentString += this.guideBashToolCalls(toolName, finalToolOutput);
           toolMessage = new ToolMessage({
             status: 'success',
             name: toolName,
