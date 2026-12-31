@@ -44,7 +44,8 @@ runs it.
 | `4dd795a8` | A killed local process keeps nothing past `maxSpawnedBytes` and ends the call even when a descendant holds its pipes; on Windows the kill takes the whole process tree     |
 | `a3118cb9` | `humanInTheLoop.arbiter` decides a folded PreToolUse `ask` before a human sees it; `requiresHuman` and a reviewed call keep the pause; any arbiter failure keeps the pause |
 | `91299b85` | The arbiter is not asked when the card lacks `approve` or the call lacks an id; a batch is judged at once; on resume an unconfirmed arbiter allow refuses that call alone  |
-| `0240e986` | `bash_tool` says it exposes no agent tools; a `command not found` on an agent tool name gets a note naming `run_tools_with_bash` (and `tool_search` when deferred) |
+| `0240e986` | `bash_tool` says it exposes no agent tools; a `command not found` on an agent tool name gets a note (`tool_search` when deferred)                                          |
+| `118f8302` | The note reads the output in linear time, names `run_tools_with_bash` only when the agent has it, and names every MCP server of a bare name                                |
 
 ## 4. Scenarios, seen from outside
 
@@ -239,20 +240,34 @@ mind or fails then; it never runs without the arbiter's or a human's yes.
   `buildBashExecutionToolDescription`) and a deferred MCP tool `get_logs_mcp_coolify`
 - When the model runs `get_logs` as a command through `bash_tool` and the host returns
   `bash: line 1: get_logs: command not found` (exit code 0, as on 31/12/2026)
-- Then the `bash_tool` offered in the first request says it exposes no agent tools and names
-  `run_tools_with_bash`, and the tool result in the next request keeps the output and adds a note:
-  `get_logs_mcp_coolify` is a tool of this agent, call it directly or from a script with
-  `run_tools_with_bash`, after finding it with `tool_search` in an earlier turn since it is deferred
-- And a missing command that is no agent tool (`jq`) gets no note
+- Then the `bash_tool` offered in the first request says it exposes no agent tools and that
+  scripts which call tools use `run_tools_with_bash` when it is offered, and the tool result in the
+  next request keeps the output and adds a note: `get_logs_mcp_coolify` is also a tool of this
+  agent that `bash_tool` cannot call, to call directly, after finding it with `tool_search` in an
+  earlier turn since it is deferred
+- And the note adds « or from a script with `run_tools_with_bash` » only when the agent has that
+  tool
+- And a missing command that is no agent tool (`jq`) gets no note; a bare name exposed by several
+  MCP servers names each of them; a 100 000-character output without a space is read in under a
+  second (the first expression took 21 s on it)
 
-Commit: `0240e986` — Test: `src/specs/bash-tool-call-guide.test.ts` (« tells the model which tool
-runs a script that calls tools, before and after the mistake ») ;
-`src/snotra/bashToolCallGuide.test.ts`
+Commit: `0240e986`, `118f8302` — Test: `src/specs/bash-tool-call-guide.test.ts` (« tells the model
+which tool runs a script that calls tools, before and after the mistake (run_tools_with_bash
+offered: true / false) ») ; `src/snotra/bashToolCallGuide.test.ts` (« says nothing for a missing
+command that is not an agent tool » ; « names every MCP server that exposes the bare name » ;
+« reads a large output without a space in linear time »)
 
 Known limits: only the event-driven path (the LibreChat fork's) adds the note; the direct
-in-process path does not. The LibreChat fork writes its own `bash_tool` description for an attached
-workspace, so that variant does not get the new line. A `PostToolUse` hook that rewrites the output
-still gets the note appended to its version.
+in-process path does not. A `bash_tool` run in the background returns its result through
+`check_background_task`, which gets no note. The LibreChat fork writes its own `bash_tool` schema
+for an attached workspace: its own patch (`attached-bash-no-agent-tools`) adds the same line to the
+`command` field. The note may be wrong when the output only quotes `name: not found` (a grepped
+log) or when a system command missing from the sandbox shares the bare name of an MCP tool
+(`kubectl` and `kubectl_mcp_k8s`); its wording (« also a tool of this agent ») stays true then. The
+note comes after the cap, so the result may pass `maxToolResultChars` by its length. A
+`PostToolUse` hook that rewrites the output still gets the note appended to its version. The
+description line adds about 110 characters: the stateless description passes 1024 (1083), as the
+stateful one (1538) and the one with output references already did.
 
 ### The release
 
